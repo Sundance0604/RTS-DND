@@ -1,0 +1,17 @@
+**/.godot/
+**/obj/
+**/bin/
+node_modules/
+*.dll
+*.pdb
+*.log
+override.cfg
+tools/mpq-extract/vendor/
+.local/
+*.scn
+*.mdx
+*.blp
+*.w3x
+*.mpq
+
+tools/asset-convert/tmp-validate*
