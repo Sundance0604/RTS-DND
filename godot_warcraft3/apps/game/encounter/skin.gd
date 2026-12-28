@@ -7,13 +7,16 @@ const SCALE = [1.32, 1.0, 1.0, 0.94]
 const YAW = [0.0,0.0,0.0,0.0]
 const PORTRAITS = ["heromountainking","heroarchmage","herowarden","summonwaterelemental"]
 const ICONS = ["stormbolt","thunderclap","blizzard","summonwaterelemental","fanofknives","blink",
-	"cleavingattack","unholystrength","healingsalve","berserk","innerfire","acidbomb","firebolt","bloodlust","sleep","ensnare","poisonarrow","holybolt"]
+	"cleavingattack","unholystrength","healingsalve","berserk","innerfire","acidbomb","firebolt","bloodlust","sleep","ensnare","poisonarrow","holybolt","healingsalve","cleavingattack","innerfire",
+	"stormbolt","healingsalve","berserk","fanofknives","poisonarrow","blink","acidbomb","blizzard","ensnare","blink","blizzard","sleep","innerfire","sleep","healingsalve","innerfire","firebolt","thunderclap","summonwaterelemental","blink","summonwaterelemental","sleep","stormbolt","firebolt","bloodlust","holybolt"]
 const CAST = ["SpellThrow","SpellSlam","Spell","Spell","SpellSlam","Spell",
-	"SpellSlam","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","SpellThrow","SpellThrow","Spell"]
+	"SpellSlam","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","SpellThrow","SpellThrow","Spell","Spell","Attack","Spell",
+	"Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell","Spell"]
 const IDLE = ["Stand-1","Stand1","Stand-1","Stand"]
 const ATTACK = ["Attack-1","Attack-1","Attack-1","Attack"]
 const EFFECT = {"heal":"heal_fx","clap":"clap","fan":"fan","ice":"ice","blink":"teleport"}
 const MISSILES = {"net":"net_flight","dart":"dart_fx","hammer":"hammer","water":"splash"}
+var loadout := preload("loadout.gd").new()
 var cache := Cache.new()
 var icons := {}
 var models := {}
@@ -37,6 +40,7 @@ func prepare_rotations(model:Node3D) -> void:
 						clip.track_set_key_value(track,index,q.normalized() if q.length_squared()>0.000001 else Quaternion.IDENTITY)
 
 func setup() -> bool:
+	loadout.demo.setup()
 	var file := OS.get_environment("RTSDND_ART_INDEX")
 	if file.is_empty():
 		file = ProjectSettings.globalize_path("res://").path_join("../../.local/encounter/index.json").simplify_path()
@@ -70,6 +74,17 @@ func instance(key:String,side := -1) -> Node3D:
 	if side != -1 and native_colors: CompiledModelPresentation.apply_team(model,1-side,cache)
 	model.tree_exiting.connect(Cache.release_temporary_overrides.bind(model), CONNECT_ONE_SHOT)
 	return model
+
+func portrait(face:int) -> Texture2D:
+	var key:="portrait_%d"%face
+	if not icons.has(key):
+		var path:=loadout.folder.path_join(key+".png")
+		if not FileAccess.file_exists(path): return icons.get(preload("teams.gd").CHARACTERS[face][1])
+		var img:=Image.load_from_file(path)
+		if not img: return null
+		img.generate_mipmaps()
+		icons[key]=ImageTexture.create_from_image(img)
+	return icons[key]
 
 func icon(id:int) -> Texture2D:
 	return icons.get(PORTRAITS[id] if id<4 else ICONS[id-4])

@@ -1,0 +1,39 @@
+using System;
+using System.IO;
+using System.Text;
+using LSLib.Granny.Model;
+
+// Bone binding order is per GR2 mesh, never the Skeleton3D bone index.
+public static class ArmorSkin {
+    public static void Write(Root model, string file, string[] rig) {
+        using var w = new BinaryWriter(File.Create(file));
+        w.Write(model.Meshes.Count);
+        foreach (var m in model.Meshes) {
+            var name = Encoding.UTF8.GetBytes(m.Name);
+            w.Write(name.Length);
+            w.Write(name);
+            var vertices = m.PrimaryVertexData.Vertices;
+            w.Write(vertices.Count);
+            foreach (var v in vertices) {
+                int total = 0;
+                for (int j=0; j<4; j++) {
+                    var weight = v.BoneWeights[j];
+                    int bone = 0;
+                    if (weight > 0) {
+                        var key = m.BoneBindings[v.BoneIndices[j]].BoneName;
+                        bone = Array.IndexOf(rig, key);
+                        if (bone < 0) throw new InvalidDataException("Unsupported bone " + key);
+                    }
+                    w.Write(bone);
+                    total += weight;
+                }
+                if (total == 0) throw new InvalidDataException("Vertex with no bone weights");
+            }
+            foreach (var v in vertices) {
+                int sum = 0;
+                for (int j=0; j<4; j++) sum += v.BoneWeights[j];
+                for (int j=0; j<4; j++) w.Write((float)v.BoneWeights[j] / sum);
+            }
+        }
+    }
+}

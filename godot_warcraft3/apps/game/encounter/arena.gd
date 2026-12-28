@@ -6,12 +6,19 @@ const Field = preload("res://encounter/field.gd")
 const HUD = preload("res://encounter/hud.gd")
 const CameraInput = preload("camera_input.gd")
 const ArtPack = preload("skin.gd")
+const Burst = preload("showcase/burst.gd")
+const SourceStage = preload("showcase/source_stage.gd")
+const SourceLight = preload("showcase/source_light.gd")
+var stage:SourceStage
 var skin := ArtPack.new()
 var yaw := 0.0
 var pointer_inside := false
 var visuals: Array[Dictionary] = []
 var flights := {}
 var last_sim_time := 0.0
+var previous_positions:=PackedVector2Array()
+var draw_time:=0.0
+var aftermath:=0.0
 signal back_to_draft
 var game := Battle.new()
 var cam := Camera3D.new()
@@ -41,6 +48,10 @@ func _ready() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("e1ecff")
 	env.ambient_light_energy = 0.54
+	if skin.loadout.demo.enabled and OS.get_environment("RTSDND_PAK_STAGE")=="1":
+		stage=SourceStage.new()
+		env.background_color=Color("10161b")
+	else: preload("loadout.gd").light_metal(env)
 	world.environment = env
 	add_child(world)
 	var sun := DirectionalLight3D.new()
@@ -53,7 +64,10 @@ func _ready() -> void:
 	add_child(sun)
 	var field := Field.new()
 	add_child(field)
-	field.build(skin)
+	field.build(skin,stage!=null)
+	if stage:
+		stage.attach(field,env)
+		game.projectile_arrived.connect(on_projectile_arrived)
 	add_child(cam)
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.current = true
@@ -61,7 +75,7 @@ func _ready() -> void:
 	for f in game.units:
 		var body := Actor.new()
 		add_child(body)
-		body.build(skin,f.role,f.side,f.face)
+		body.build(skin,f.role,f.side,f.face,f.equipment)
 		actors.append(body)
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
@@ -71,6 +85,7 @@ func _ready() -> void:
 	canvas.add_child(hud)
 	build_sounds()
 	game.cue.connect(on_cue)
+	if skin.loadout.demo.enabled: game.skill_released.connect(show_skill)
 	sync(0.0)
 
 func center_camera() -> void:
@@ -98,6 +113,9 @@ func terrain(p: Vector2) -> Vector2:
 	return Wc3Coords.godot_to_wc3_xy(point)
 
 func _physics_process(dt:float) -> void:
+	if not game.paused and game.winner==Battle.NONE:
+		previous_positions.resize(game.units.size())
+		for i in game.units.size(): previous_positions[i]=game.units[i].pos
 	game.tick(dt)
 
 func pan_camera(move:Vector2,turn:float) -> void:
@@ -105,10 +123,13 @@ func pan_camera(move:Vector2,turn:float) -> void:
 	focus = (focus+move.rotated(yaw)).limit_length(Battle.RADIUS)
 	set_view()
 
-func sync(_dt:float) -> void:
+func sync(dt:float,interpolate:=false) -> void:
 	if viewed_round != game.bout:
 		viewed_round = game.bout
 		last_sim_time = 0
+		draw_time=0
+		aftermath=0
+		previous_positions.clear()
 		center_camera()
 		hud.reset()
 		for actor in actors: actor.action = ""
@@ -117,22 +138,50 @@ func sync(_dt:float) -> void:
 		flights.clear()
 	var step := maxf(0.0,game.elapsed-last_sim_time)
 	last_sim_time = game.elapsed
+	# Only the live renderer interpolates between the 60 Hz simulation samples.
+	# Pausing freezes this clock too. Let the final follow-through and fall finish.
+	var subframe:=0.0
+	var fraction:=1.0
+	if interpolate and not game.paused and game.winner==Battle.NONE and previous_positions.size()==actors.size():
+		fraction=Engine.get_physics_interpolation_fraction()
+		subframe=fraction/Engine.physics_ticks_per_second
+	if not game.paused and game.winner!=Battle.NONE and step==0.0:
+		aftermath+=dt
+	var now:=maxf(draw_time,game.elapsed+subframe+aftermath)
 	for i in actors.size():
-		actors[i].sync(game.units[i],step)
+		var f:=game.units[i]
+		actors[i].sync(f,now-draw_time,subframe,aftermath)
+		if fraction<1.0 and previous_positions[i].distance_to(f.pos)<12.0:
+			actors[i].position=to_world(previous_positions[i].lerp(f.pos,fraction))
+	draw_time=now
 	for shot in flights.keys():
 		if not game.shots.has(shot):
 			flights[shot].queue_free()
 			flights.erase(shot)
 	for shot in game.shots:
 		if shot.delay>0.00001: continue
+		if stage:
+			if shot.skill!=Battle.MAGIC or not stage.tracks.has("flight"): continue
+			if not flights.has(shot):
+				var glow:=stage.make("flight")
+				add_child(glow)
+				flights[shot]=glow
+				play_effect(glow,shot)
+			flights[shot].position=to_world(shot.pos,1.0)
+			continue
 		var effect := "hammer" if shot.skill == Battle.HAMMER else "water" if game.units[shot.a].role == Battle.WATER else ""
 		if shot.skill==Battle.NET: effect="net"
 		if shot.skill==Battle.DART: effect="dart"
+		if skin.loadout.demo.enabled and shot.skill==Battle.MAGIC: effect="magic"
 		if effect.is_empty(): continue
 		if not flights.has(shot):
-			var missile := skin.instance(ArtPack.MISSILES[effect])
+			var missile:Node3D
+			if effect=="magic":
+				missile=Burst.new()
+				missile.build(Battle.MAGIC,true)
+			else: missile=skin.instance(ArtPack.MISSILES[effect])
 			if not missile: continue
-			missile.scale *= 0.58
+			if effect!="magic": missile.scale *= 0.58
 			add_child(missile)
 			flights[shot] = missile
 			play_effect(missile,shot)
@@ -149,11 +198,12 @@ func sync(_dt:float) -> void:
 			visuals.remove_at(i)
 			continue
 		if v.player: v.player.advance(step)
+		if step>0 and (v.node is Burst or v.node is SourceLight): v.node.advance_fx(step)
 		for particle in v.particles: particle.speed_scale = 1.0 if step>0 else 0.0
 
 func _process(dt:float) -> void:
 	CameraInput.sample(self,dt)
-	sync(dt)
+	sync(dt,true)
 
 func spawn_fx(key:String,at:Vector2) -> void:
 	var node := skin.instance(key)
@@ -163,21 +213,59 @@ func spawn_fx(key:String,at:Vector2) -> void:
 	add_child(node)
 	play_effect(node)
 
-func play_effect(node:Node3D,shot=null) -> void:
+func show_skill(id:int,origin:Vector2,point:Vector2) -> void:
+	if stage:
+		if id in [Battle.BLINK,Battle.MIST]:
+			source_flash("depart",origin)
+			source_flash("arrive",point)
+		elif id==Battle.FIREBALL: source_flash("fireball",point)
+		return
+	var at:=origin
+	if id in Battle.GROUND or id in Battle.FRIEND or id in Battle.ENEMY: at=point
+	if id in [Battle.NET,Battle.DART,Battle.MAGIC,Battle.HAMMER,Battle.BURN]: at=origin
+	if id in [Battle.BLINK,Battle.MIST,Battle.DANCE]: skill_burst(id,origin)
+	skill_burst(id,at)
+
+func on_projectile_arrived(id:int,point:Vector2) -> void:
+	if id==Battle.MAGIC: source_flash("impact",point)
+
+func source_flash(phase:String,point:Vector2) -> void:
+	var node:=stage.make(phase)
+	if not node: return
+	node.position=to_world(point)
+	add_child(node)
+	play_effect(node)
+
+func skill_burst(id:int,at:Vector2) -> void:
+	var node:Node3D=skin.loadout.demo.instantiate_slot("fx/"+Battle.SKILLS[id])
+	if not node:
+		node=Burst.new()
+		node.build(id)
+	node.position=to_world(at,.049)
+	add_child(node)
+	play_effect(node,null,true)
+
+func play_effect(node:Node3D,shot=null,showcase:=false) -> void:
 	var players := node.find_children("*","AnimationPlayer",true,false)
 	var player:AnimationPlayer = players[0] if players else null
 	if player:
 		player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-		for clip in ["Birth","Birth-1","Stand"]:
+		var clips:=["Birth","Birth-1","Stand"]
+		if showcase: clips.append_array(player.get_animation_list())
+		for clip in clips:
+			if clip=="RESET": continue
 			if player.has_animation(clip):
 				player.play(clip)
 				player.advance(0)
 				break
-	visuals.append({"node":node,"player":player,"particles":node.find_children("*","GPUParticles3D",true,false),"end":game.elapsed+0.85,"shot":shot})
+	var duration:=.85
+	if node is Burst or node is SourceLight: duration=node.duration
+	elif showcase and player and player.is_playing(): duration=clampf(player.current_animation_length,.1,6.)
+	visuals.append({"node":node,"player":player,"particles":node.find_children("*","GPUParticles3D",true,false),"end":game.elapsed+duration,"shot":shot})
 
 func on_cue(kind:String,at:Vector2,actor:int,detail:String) -> void:
 	hud.effect(kind,at,actor,detail)
-	if ArtPack.EFFECT.has(kind):
+	if ArtPack.EFFECT.has(kind) and not skin.loadout.demo.enabled:
 		spawn_fx(ArtPack.EFFECT[kind],at)
 	if audio.has(kind):
 		var player := channels[channel]

@@ -1,0 +1,106 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+
+// Weld UV splits for analysing boundaries only. Preserve the original
+// vertices and skin data. All distances are measured in rest-pose metres.
+public static class ArmorDetail {
+    public static void Bake(string source,string output) {
+        using var r=new BinaryReader(File.OpenRead(source));
+        using var w=new BinaryWriter(File.Create(output));
+        int count=r.ReadInt32();
+        if(count<1 || count>128) throw new InvalidDataException(source);
+        w.Write(count);
+        for(int i=0;i<count;i++) Surface(r,w);
+    }
+    static void Surface(BinaryReader r,BinaryWriter w) {
+        int n=r.ReadInt32();
+        if(n<3 || n>2000000) throw new InvalidDataException("vertex count");
+        Vector3 Read3()=>new Vector3(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());
+        var p=new Vector3[n];
+        var normal=new Vector3[n];
+        var node=new int[n];
+        var weld=new Dictionary<(int,int,int),int>();
+        int Snap(float value)=>(int)MathF.Round(value*50000);
+        for(int i=0;i<n;i++) {
+            var pos=p[i]=Read3();
+            var key=(Snap(pos.X),Snap(pos.Y),Snap(pos.Z));
+            if(!weld.TryGetValue(key,out int root)) weld[key]=root=i;
+            node[i]=root;
+        }
+        for(int i=0;i<n;i++)normal[node[i]]+=Read3();
+        for(int i=0;i<n;i++)if(normal[i].LengthSquared()>.0001f)normal[i]=Vector3.Normalize(normal[i]);
+        r.BaseStream.Position+=n*24L; // UV and tangent
+        int count=r.ReadInt32();
+        if(count%3!=0 || count<3 || count*4L>r.BaseStream.Length-r.BaseStream.Position)
+            throw new InvalidDataException("triangles");
+        var edges=new Dictionary<(int,int),(int count,Vector3 normal,float dot)>();
+        var neighbors=new List<int>[n];
+        for(int i=0;i<n;i++)neighbors[i]=new List<int>();
+        void Edge(int a,int b,Vector3 face) {
+            if(a>b)(a,b)=(b,a);
+            if(edges.TryGetValue((a,b),out var edge)){
+                edges[(a,b)]=(edge.count+1,edge.normal,Vector3.Dot(edge.normal,face));
+                return;
+            }
+            edges[(a,b)]=(1,face,1f);
+            neighbors[a].Add(b);
+            neighbors[b].Add(a);
+        }
+        for(int i=0;i<count;i+=3) {
+            int a=node[r.ReadInt32()],b=node[r.ReadInt32()],c=node[r.ReadInt32()];
+            var f=Vector3.Cross(p[b]-p[a],p[c]-p[a]);
+            if(f.LengthSquared()<1e-18f)continue;
+            f=Vector3.Normalize(f);
+            Edge(a,b,f);Edge(b,c,f);Edge(c,a,f);
+        }
+        var dist=new float[n];
+        Array.Fill(dist,float.PositiveInfinity);
+        var queue=new PriorityQueue<int,float>();
+        foreach(var edge in edges) {
+            if(edge.Value.count!=1 && edge.Value.dot>.42f)continue;
+            var (i,j)=edge.Key;
+            if(dist[i]>0){dist[i]=0;queue.Enqueue(i,0);}
+            if(dist[j]>0){dist[j]=0;queue.Enqueue(j,0);}
+        }
+        while(queue.TryDequeue(out int v,out float d)){
+            if(d>dist[v] || d>.065f)continue;
+            foreach(int k in neighbors[v]){
+                float next=d+Vector3.Distance(p[v],p[k]);
+                if(next>=dist[k])continue;
+                dist[k]=next;
+                queue.Enqueue(k,next);
+            }
+        }
+        // Small components are usually buckles, rivets, tips or fittings.
+        var size=new float[n];
+        var todo=new List<int>();
+        for(int i=0;i<n;i++){
+            if(i!=node[i] || size[i]!=0)continue;
+            todo.Clear();todo.Add(i);size[i]=-1;
+            var lo=p[i];var hi=p[i];
+            for(int j=0;j<todo.Count;j++){
+                int a=todo[j];
+                lo=Vector3.Min(lo,p[a]);hi=Vector3.Max(hi,p[a]);
+                foreach(int b in neighbors[a])if(size[b]==0){size[b]=-1;todo.Add(b);}
+            }
+            float span=(hi-lo).Length();
+            foreach(int k in todo)size[k]=span;
+        }
+        w.Write(n);
+        for(int i=0;i<n;i++){
+            int a=node[i];
+            float cavity=0;
+            foreach(int b in neighbors[a]){
+                var e=p[b]-p[a];
+                cavity+=Vector3.Dot(e,normal[a])/Math.Max(.0001f,e.Length());
+            }
+            cavity/=Math.Max(1,neighbors[a].Count);
+            w.Write(Math.Min(1f,dist[a]/.08f));
+            w.Write(Math.Clamp(.5f+cavity*1.9f,0f,1f));
+            w.Write(Math.Min(1f,size[a]*4f));
+            w.Write(Math.Clamp(p[i].Y*.5f,0f,1f));
+        }
+    }
+}

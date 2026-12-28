@@ -46,7 +46,12 @@ func run() -> void:
 	check(ui.row_hits.size()==6,"roster and draw callback")
 	check(arena.skin.ready and arena.actors.all(func(a): return a.player != null and not a.find_children("*","MeshInstance3D",true,false).is_empty()),"actor meshes built")
 	for i in 6:
-		check(arena.actors[i].body.get_meta("wc3_runtime_team_color",-1)==1-sim.units[i].side,"team material "+str(i))
+		var actor=arena.actors[i]
+		if actor.library.is_empty():
+			check(actor.body.get_meta("wc3_runtime_team_color",-1)==1-sim.units[i].side,"fallback team material "+str(i))
+		else:
+			var dye=actor.body.get_node("Skeleton3D/hood").material_override.get_shader_parameter("fabric")
+			check(dye==Color("203953" if sim.units[i].side==0 else "642535"),"team material "+str(i))
 	check(ui.font.get_string_size("战术暂停",HORIZONTAL_ALIGNMENT_LEFT,-1,17).x>40,"Chinese text layout")
 	for f in sim.units:
 		if f.id < 6:
@@ -233,7 +238,7 @@ func test_turns() -> void:
 			var tag := "%s %d°" % [B.ROLES[role],angle]
 			print(tag," wind=",start," release=",release," roll=",roll)
 			check(start == {0:1,90:9,180:18}[angle],tag+" facing gate")
-			check(release == start+17,tag+" windup unchanged")
+			check(release == start+[20,18,21][role],tag+" native attack contact")
 			check(roll == release+(7 if role == B.MAGE else 0),tag+" impact")
 	var sim = duel(B.WARRIOR,180)
 	var f = sim.units[0]
@@ -274,7 +279,7 @@ func test_interrupts() -> void:
 
 	sim = duel(B.MAGE)
 	f = sim.units[1]
-	for i in 18:
+	for i in 19:
 		sim.command(1,"attack",Vector2.ZERO,3)
 		sim.tick(DT)
 	check(sim.shots.size() == 1 and sim.rng.state == initial,"repeat order still fires once")
@@ -288,7 +293,7 @@ func test_interrupts() -> void:
 	check(sim.shots.is_empty() and sim.rng.state == expected.state,"launched shot rolls exactly once")
 
 	sim = duel(B.WARRIOR)
-	for i in 17: sim.tick(DT)
+	for i in 20: sim.tick(DT)
 	sim.units[3].pos = Vector2(-115,0)
 	sim.tick(DT)
 	check(sim.rng.state == initial,"no release behind attacker")
@@ -297,10 +302,10 @@ func test_interrupts() -> void:
 	sim = duel(B.WARRIOR)
 	sim.tick(DT)
 	sim.units[3].pos = Vector2(175,0)
-	for i in 17: sim.tick(DT)
+	for i in 20: sim.tick(DT)
 	check(sim.rng.state == expected.state,"motion buffer preserves a committed attack")
 	sim.units[3].pos = Vector2(115,0)
-	for i in 78: sim.tick(DT)
+	for i in 75: sim.tick(DT)
 	check(sim.units[0].victim == B.NONE,"no early second swing")
 	sim.tick(DT)
 	check(sim.units[0].victim == 3,"next swing after exactly 96 steps")

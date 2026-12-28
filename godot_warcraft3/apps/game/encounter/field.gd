@@ -3,7 +3,24 @@ extends Node3D
 const Art = preload("art.gd")
 const B = preload("balance.gd")
 
-func build(skin) -> void:
+func build(skin,source_only:=false) -> void:
+	if source_only:
+		# The rim is a tactical boundary, independent of the visible floor.
+		pass
+	elif skin.loadout.demo.enabled:
+		var stage:Node3D=skin.loadout.demo.instantiate_slot("arena")
+		if stage: add_child(stage)
+		else: preload("showcase/court.gd").new().build(self,B.RADIUS*Wc3Coords.WORLD_SCALE)
+	else: build_ground(skin)
+	var radius := B.RADIUS * Wc3Coords.WORLD_SCALE
+	var rim := Art.new()
+	rim.ring(Vector3(0,0.015,0),radius,0.038,Color("ccb577"),144)
+	for i in 48:
+		var angle := i*TAU/48.0
+		rim.sector(Vector3(0,0.018,0),radius+0.04,radius+(0.29 if i%4==0 else 0.15),angle-0.004,angle+0.004,Color("e1c88f"))
+	rim.bake(self,"Arena edge")
+
+func build_ground(skin) -> void:
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(80,80)
@@ -16,12 +33,6 @@ func build(skin) -> void:
 	mat.set_shader_parameter("radius",radius)
 	ground.material_override = mat
 	add_child(ground)
-	var rim := Art.new()
-	rim.ring(Vector3(0,0.015,0),radius,0.038,Color("ccb577"),144)
-	for i in 48:
-		var angle := i*TAU/48.0
-		rim.sector(Vector3(0,0.018,0),radius+0.04,radius+(0.29 if i%4==0 else 0.15),angle-0.004,angle+0.004,Color("e1c88f"))
-	rim.bake(self,"Arena edge")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7128
 	for i in 68:

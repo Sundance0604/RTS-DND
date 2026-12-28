@@ -13,18 +13,22 @@ const SKILL_HIT = [Rect2(534,693,172,79),Rect2(717,693,172,79)]
 const PAUSE_BUTTON = Rect2(516,22,154,47)
 const BACK := Rect2(23,77,193,40)
 const LOG_BUTTON := Rect2(23,124,193,33)
-const LOG_AREA := Rect2(20,160,384,243)
+const LOG_AREA := Rect2(20,160,515,243)
 var show_log := false
 const CameraInput = preload("camera_input.gd")
 var arena
 var game
 var selected: Array[int] = [0]
 var aiming := -1
+var book_row:=B.NONE
+var book_owner:=B.NONE
 var attack_mode := false
 var dragging := false
 var origin := Vector2.ZERO
 var pointer := Vector2.ZERO
-var chat := LineEdit.new()
+const Tactics = preload("tactics.gd")
+const OrderChat = preload("order_chat.gd")
+var chat := OrderChat.new()
 var font := SystemFont.new()
 var bold := SystemFont.new()
 var note := ""
@@ -40,30 +44,35 @@ func _ready() -> void:
 	bold.font_names = font.font_names
 	bold.font_weight = 700
 	add_child(chat)
-	chat.position = Vector2(28,604)
-	chat.size = Vector2(323,40)
-	chat.placeholder_text = "-p    -r    -cam    -auto"
-	chat.add_theme_font_override("font",font)
-	chat.hide()
+	chat.setup(font)
+	if not game.custom: chat.placeholder_text="-p    -r    -cam    -auto"
 	chat.text_submitted.connect(submit)
+	game.skipped.connect(func(id,reason): chat.add_line("已跳过  蓝%d  %s"%[id+1,reason],GOLD))
 
 func reset() -> void:
+	book_owner=B.NONE
 	selected.assign([0])
 	aiming = -1
 	dragging = false
 	attack_mode = false
 	note_time = 0
 	effects.clear()
-	chat.hide()
+	chat.close()
+	chat.lines.clear()
 
 func say(msg:String) -> void:
 	note = msg
 	note_time = 2.0
 
+func start_chat() -> void:
+	cancel_input()
+	chat.open()
+
 func submit(text:String) -> void:
-	chat.hide()
-	chat.clear()
-	match text.strip_edges().to_lower():
+	var line:=text.strip_edges()
+	chat.remember(line)
+	match line.to_lower():
+		"": pass
 		"-r":
 			game.new_round()
 			arena.sync(0.0)
@@ -72,9 +81,20 @@ func submit(text:String) -> void:
 		"-auto":
 			game.auto_next = not game.auto_next
 			say("已开启自动连战" if game.auto_next else "已关闭自动连战")
-		_: say("-p 暂停    -r 重开    -cam 回中    -auto 连战")
+		_:
+			if game.custom:
+				var result:=Tactics.new().run(game,selected,line,arena.terrain(pointer))
+				chat.add_line("我   "+line,BLUE)
+				for msg in result.lines: chat.add_line(msg,LIGHT if result.ok else RED)
+				if not result.ok and chat.visible:
+					chat.grab_focus()
+					return
+				if not result.ids.is_empty(): selected.assign(result.ids)
+			else: say("-p 暂停    -r 重开    -cam 回中    -auto 连战")
+	chat.close()
 
 func cancel_input() -> void:
+	book_owner=B.NONE
 	aiming = -1
 	attack_mode = false
 	dragging = false
@@ -86,7 +106,7 @@ func pick(pos:Vector2,side:int) -> int:
 	var best := 1.0
 	var result := -1
 	for f in game.units:
-		if f.hp == 0 or f.side != side: continue
+		if f.hp == 0 or f.side != side or (f.side==1 and f.hidden()): continue
 		var center:Vector2 = arena.screen(f.pos,0.81)
 		var scale:float = 14.2/arena.view_size
 		var d := ((pos-center)/Vector2(42,58)/scale).length_squared()
@@ -97,6 +117,7 @@ func pick(pos:Vector2,side:int) -> int:
 
 func select_one(i:int) -> void:
 	if i<0 or i>=game.units.size() or game.units[i].side!=0 or game.units[i].hp <= 0: return
+	book_owner=B.NONE
 	selected.assign([i])
 	aiming = -1
 	attack_mode = false
@@ -116,9 +137,13 @@ func select_box(pos:Vector2) -> void:
 func skill_button(slot:int) -> void:
 	if selected.is_empty() or game.winner != -1: return
 	var f = game.units[selected[0]]
-	if slot>=f.skills.size(): return
+	book_owner=B.NONE
+	if slot<0 or slot>=f.skills.size(): return
 	var k:int = f.skills[slot]
-	if f.cd[slot] > 0:
+	if f.uses.get(k,1)<=0:
+		say(B.SKILLS[k]+"  ·  本战用尽")
+		return
+	if f.cd[slot] > 0 and not (k==B.HOOK and f.has(k)):
 		say("%s  ·  冷却还剩 %.1f 秒"%[B.SKILLS[k],f.cd[slot]])
 		return
 	attack_mode = false
@@ -128,6 +153,7 @@ func skill_button(slot:int) -> void:
 	elif k==B.WIND and f.hp==f.max_hp: say("已满血")
 	elif game.command(f.id,"cast",f.pos,-1,k):
 		effect("mark",f.pos,f.id,"")
+	else: say(game.order_error(f,"cast",-1,k))
 
 func target_click(pos:Vector2,explicit_id:=-1) -> void:
 	if selected.is_empty(): return
@@ -138,14 +164,18 @@ func target_click(pos:Vector2,explicit_id:=-1) -> void:
 		if t<0 or game.units[t].side!=side or game.units[t].hp<=0:
 			say("请选择存活的友方" if side==0 else "请选择红队目标")
 			return
-		if aiming==B.HEAL and game.units[t].hp==game.units[t].max_hp:
+		if aiming in [B.HEAL,B.LAY_HANDS] and game.units[t].hp==game.units[t].max_hp:
 			say("目标已满血")
 			return
 	var f = game.units[selected[0]]
 	var point:Vector2 = arena.terrain(pos) if t<0 else game.units[t].pos
+	if aiming==B.SMITE_EVIL and f.marked==t:
+		say("已标记该敌人")
+		return
 	if game.command(f.id,"cast",point,t,aiming):
 		effect("mark",f.dest,f.id,"")
 		aiming = -1
+	else: say(game.order_error(f,"cast",t,aiming))
 
 func direct(pos:Vector2,advance:bool,explicit_id:=-1) -> void:
 	if game.winner != -1: return
@@ -170,28 +200,54 @@ func direct(pos:Vector2,advance:bool,explicit_id:=-1) -> void:
 		effect("mark",game.units[t].pos if t >= 0 else point,selected[0],"")
 
 func _input(ev:InputEvent) -> void:
+	if ev is InputEventMouseMotion:
+		pointer=ev.position
+		arena.pointer_inside=true
 	if chat.visible:
-		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
-			chat.hide()
-			chat.clear()
-			get_viewport().set_input_as_handled()
-		return
+		if ev is InputEventKey:
+			if ev.pressed and chat.navigate(ev.keycode): get_viewport().set_input_as_handled()
+			return
+		if not (ev is InputEventMouseButton and ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]): return
+		if chat.get_rect().has_point(ev.position): return
+		chat.close()
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		if CameraInput.is_camera_key(ev):
 			get_viewport().set_input_as_handled()
 			return
+		if not selected.is_empty():
+			var unit=game.units[selected[0]]
+			if unit.tree and unit.role==B.MAGE and ev.keycode==KEY_F:
+				cancel_input()
+				book_owner=unit.id
+				book_row=B.NONE
+				note_time=0
+				return
+			if book_owner!=B.NONE and book_owner==unit.id:
+				var idx:=B.HOTKEYS.find(OS.get_keycode_string(ev.keycode))
+				if idx>=0:
+					if book_row==B.NONE:
+						if unit.level<B.BOOK_LEVEL[idx]:
+							say("%d 级开放该行"%B.BOOK_LEVEL[idx])
+							cancel_input()
+						else: book_row=idx
+					else:
+						var slot:int=unit.skills.find(B.BOOK[book_row][idx])
+						if slot<0: say("未准备这一列的法术")
+						skill_button(slot)
+					return
+				book_owner=B.NONE
 		match ev.keycode:
 			KEY_ESCAPE: cancel_input()
 			KEY_SPACE: toggle_pause()
 			KEY_HOME: arena.center_camera()
 			KEY_ENTER,KEY_KP_ENTER:
-				chat.show()
-				chat.grab_focus()
+				start_chat()
 				get_viewport().set_input_as_handled()
-			KEY_Q: skill_button(0)
-			KEY_W: skill_button(1)
-			KEY_E: skill_button(2)
-			KEY_R: skill_button(3)
+			KEY_Q,KEY_W,KEY_E,KEY_R:
+				if not selected.is_empty():
+					var caster=game.units[selected[0]]
+					var slot:int=caster.keys().find(OS.get_keycode_string(ev.keycode))
+					if slot>=0 and slot<caster.direct_size(): skill_button(slot)
 			KEY_L: show_log = not show_log
 			KEY_B: arena.back_to_draft.emit()
 			KEY_F1,KEY_F2,KEY_F3,KEY_F4,KEY_F5,KEY_F6,KEY_F7,KEY_F8: select_one(ev.keycode-KEY_F1)
@@ -207,9 +263,6 @@ func _input(ev:InputEvent) -> void:
 					selected.append(selected.pop_front())
 					aiming = -1
 					get_viewport().set_input_as_handled()
-	if ev is InputEventMouseMotion:
-		pointer = ev.position
-		arena.pointer_inside = true
 	if not (ev is InputEventMouseButton): return
 	pointer = ev.position
 	if not ev.pressed:
@@ -221,6 +274,17 @@ func _input(ev:InputEvent) -> void:
 		arena.view_size = clampf(arena.view_size+(-0.9 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 0.9),9.0,18.0)
 		arena.set_view()
 		return
+	if book_owner>=0 and ev.button_index==MOUSE_BUTTON_LEFT and not selected.is_empty() and selected[0]==book_owner:
+		var caster=game.units[book_owner]
+		for i in 4:
+			for j in 4:
+				if matrix_cell(i,j).has_point(pointer):
+					var slot:int=caster.skills.find(B.BOOK[i][j])
+					if slot>=0: skill_button(slot)
+					else: say("只能使用已准备且已解锁的法术")
+					book_owner=B.NONE
+					return
+	book_owner=B.NONE
 	if ev.button_index == MOUSE_BUTTON_RIGHT:
 		if aiming != -1 or attack_mode:
 			aiming = -1
@@ -234,6 +298,10 @@ func _input(ev:InputEvent) -> void:
 		direct(pointer,false)
 		return
 	if ev.button_index != MOUSE_BUTTON_LEFT: return
+	if game.custom and OrderChat.BUTTON.has_point(pointer):
+		start_chat()
+		get_viewport().set_input_as_handled()
+		return
 	if PAUSE_BUTTON.has_point(pointer):
 		toggle_pause()
 		return
@@ -280,11 +348,12 @@ func effect(kind:String,at:Vector2,actor:int,detail:String) -> void:
 
 func _process(dt:float) -> void:
 	note_time -= dt
+	chat.remaining=maxf(0,chat.remaining-dt)
 	for i in range(effects.size()-1,-1,-1):
 		var e := effects[i]
 		if not game.paused or e.kind == "mark": e.age += dt
 		if e.age >= e.life: effects.remove_at(i)
-	if not selected.is_empty() and game.units[selected[0]].hp <= 0: aiming = -1
+	if not selected.is_empty() and game.units[selected[0]].hp <= 0: cancel_input()
 	for i in range(selected.size()-1,-1,-1):
 		if game.units[selected[i]].hp == 0: selected.remove_at(i)
 	if selected.is_empty():
@@ -333,9 +402,9 @@ func aiming_overlay() -> void:
 	var f = game.units[selected[0]]
 	var pos: Vector2 = arena.terrain(pointer).limit_length(B.RADIUS)
 	if aiming != -1:
-		var hue := GOLD if aiming == B.BLINK else BLUE
+		var hue := GOLD if aiming in [B.BLINK,B.DANCE,B.MIST] else BLUE
 		circle(f.pos,B.RANGE[aiming],Color(hue,0.78),0.055,1.8)
-		if aiming == B.BLINK: pos = game.blink_point(f,pos)
+		if aiming in [B.BLINK,B.DANCE,B.MIST]: pos = game.blink_point(f,pos,B.RANGE[aiming])
 		if aiming in B.ENEMY or aiming in B.FRIEND:
 			var t := pick(pointer,0 if aiming in B.FRIEND else 1)
 			if t != -1: pos = game.units[t].pos
@@ -356,16 +425,22 @@ func aiming_overlay() -> void:
 		draw_rect(r,BLUE,false,1.5)
 
 func fx(e:Dictionary) -> void:
+	if arena.stage and e.kind not in ["mark","hit","miss","heal"]: return
 	var t:float = e.age/e.life
 	var fade := 1.0-t
 	var c:Vector2 = arena.screen(e.at)
 	match e.kind:
+		"oath","divine":
+			var glow:=Color(GOLD,fade)
+			circle(e.at,48+32*t,glow,0.13*fade,2)
+			line(c-Vector2(0,140),c,glow,4 if e.kind=="divine" else 2)
+			diamond(c-Vector2(0,60),11*fade,glow)
 		"cleave": circle(e.at,B.AREA[B.CLEAVE],Color(GOLD,fade),0.12*fade,4)
 		"heal","control","buff":
 			var hue:= Color("74f6a3") if e.kind=="heal" else GOLD
 			if e.kind=="heal" and game.team_size<5:
 				txt(e.msg,c.x,c.y-92-48*t,18,Color(hue,fade),1,true,true)
-			circle(e.at,55+26*t,Color(hue,fade*0.75),0.05*fade)
+			if not arena.stage: circle(e.at,55+26*t,Color(hue,fade*0.75),0.05*fade)
 		"mark": circle(e.at,18+46*t,Color(GOLD,fade),0.06*fade)
 		"hit","miss":
 			var at:Vector2 = arena.screen(e.at,2.5)
@@ -374,11 +449,26 @@ func fx(e:Dictionary) -> void:
 			else: at.x -= 22
 			if game.team_size<5:
 				txt(e.msg,at.x,at.y-15-49*t,18,Color(ink,minf(1,fade*2)),1,true,true)
-			if e.kind == "hit" and t < 0.18:
+			if not arena.stage and e.kind == "hit" and t < 0.18:
 				for i in 7:
 					var v := Vector2.from_angle(i*TAU/7.0)
 					var p := c-Vector2(0,29)+v*121*t
 					line(p,p+v*12,Color(GOLD,1-t*5),2.5)
+		"blast","wave","illusion","flame":
+			var fire:bool=e.kind in ["blast","flame"]
+			var radius:float=B.RANGE[B.BURN] if e.kind=="flame" else float(e.msg)
+			var hue:=Color("ff712f") if fire else (Color("b990fe") if e.kind=="illusion" else BLUE)
+			var spread:=1.0-fade*fade
+			if e.kind!="flame":
+				circle(e.at,radius*spread,Color(hue,fade),0.26*fade,5)
+				circle(e.at,radius*spread*0.72,Color(GOLD if fire else LIGHT,fade),0.18*fade,2)
+			for j in 30:
+				var angle:=float(e.msg)+(j/29.0-0.5)*1.55 if e.kind=="flame" else TAU*j/30.0
+				var dir:=Vector2.from_angle(angle)
+				var at:Vector2=e.at+dir*radius*spread*(0.58+0.06*(j%8))
+				var top:Vector2=arena.screen(at)-Vector2(0,65*t*fade*(j%4) if fire else 0)
+				line(arena.screen(at-dir*radius*0.18),top,Color(hue,fade),3.5)
+				diamond(top,5*fade,Color(GOLD if fire else LIGHT,fade))
 		"ice":
 			circle(e.at,B.ICE_RADIUS,Color(BLUE,fade),0.22*fade)
 			for j in 19:
@@ -389,10 +479,11 @@ func fx(e:Dictionary) -> void:
 				line(p,p+Vector2(6,-22*fade),Color(BLUE,fade),5)
 				diamond(p,6*fade,Color(LIGHT,fade))
 		"fan":
+			var radius:float=B.AREA[B.DANCE] if e.msg==B.SKILLS[B.DANCE] else B.RANGE[B.FAN]
 			for j in 18:
 				var dir := Vector2.from_angle(TAU*j/18)
-				var p:Vector2 = arena.screen(e.at+dir*(55+(B.RANGE[B.FAN]-55)*t))
-				line(p,arena.screen(e.at+dir*(12+B.RANGE[B.FAN]*0.8*t)),Color(LIGHT,fade),3.5)
+				var p:Vector2 = arena.screen(e.at+dir*(55+(radius-55)*t))
+				line(p,arena.screen(e.at+dir*(12+radius*0.8*t)),Color(LIGHT,fade),3.5)
 				diamond(p,5,Color(GOLD,fade))
 		"clap","water","blink","down":
 			var hue := Color(GOLD if e.kind in ["clap","blink"] else BLUE,fade)
@@ -410,7 +501,7 @@ func bars() -> void:
 		for e in effects:
 			if e.kind in ["hit","miss","heal"]: latest[e.actor]=e
 	for f in game.units:
-		if f.hp <= 0: continue
+		if f.hp <= 0 or (f.side==1 and f.hidden()): continue
 		var p: Vector2 = arena.screen(f.pos,2.18 if f.role == B.MAGE else 1.94)
 		# Keep bars readable in close combat without changing the pick target.
 		var label := Rect2(p-Vector2(35,29),Vector2(70,37))
@@ -426,6 +517,9 @@ func bars() -> void:
 		elif f.stun > 0: title = "眩晕"
 		elif f.slow > 0: title = "减速"
 		if f.flash > 0: hue = LIGHT
+		if not selected.is_empty() and game.units[selected[0]].marked==f.id:
+			circle(f.pos,64,GOLD,0.07,2)
+			diamond(p+Vector2(41,0),7,GOLD)
 		if f.id in selected: circle(f.pos,69,Color("fff3b4"),0.08,2.6)
 		if f.stun > 0:
 			for i in 3:
@@ -449,6 +543,7 @@ func bars() -> void:
 		draw_rect(Rect2(p.x-31,p.y-3,62.0*f.hp/f.max_hp,5),hue)
 		if f.queued:
 			txt(f.describe(),p.x,p.y+81,14,GOLD,1,true,true)
+	if arena.stage: return
 	for m in game.shots:
 		if arena.flights.has(m) or m.delay>0.00001: continue
 		var p:Vector2 = arena.screen(m.pos,1.0)
@@ -509,10 +604,10 @@ func emblem(p:Vector2,id:int,c:Color,scale_factor:=1.0) -> void:
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 
 func portrait(f,p:Vector2,scale_factor:float) -> void:
-	if f.face<0:
+	if f.role==B.WATER:
 		emblem(p,f.role,BLUE if f.side==0 else RED,scale_factor)
 		return
-	var icon:Texture2D=arena.skin.icons.get(B.CHARACTERS[f.face][1])
+	var icon:Texture2D=arena.skin.portrait(f.face if f.face>=0 else 4*f.role+f.side)
 	var rect:=Rect2(p-Vector2.ONE*18*scale_factor,Vector2.ONE*36*scale_factor)
 	if icon: draw_texture_rect(icon,rect,false,Color.WHITE if f.hp>0 else Color("666666"))
 	draw_rect(rect,BLUE if f.side==0 else RED,false,1.2)
@@ -529,7 +624,7 @@ func roster() -> void:
 		plate(Rect2(x,y,305,47+ids.size()*h),PANEL,Color(hue,0.56))
 		txt("蓝队" if side==0 else "红队",x+14,y+25,17,hue,0,true)
 		txt("HP   AC",x+110,y+24,13,DIM,1)
-		txt("冷却",x+183,y+24,13,DIM,1)
+		txt("直发冷却" if game.custom else "冷却",x+183,y+24,13,DIM,1)
 		txt("行动",x+261,y+24,13,DIM,1)
 		y+=34
 		for i in ids:
@@ -542,14 +637,16 @@ func roster() -> void:
 				draw_rect(Rect2(x+5,y,3,h),hue)
 			var mid:=float(y)+h*0.45
 			portrait(f,Vector2(x+24,mid),minf(0.77,h/49.0))
-			txt(str(i%game.team_size+1)+B.ROLES[f.role] if f.role!=B.WATER else "水元素",x+43,mid+5,13,ink)
+			txt(str(i%game.team_size+1)+B.ROLES[f.role] if f.role!=B.WATER else "水元素",x+40,mid+5,12,ink)
 			txt("%d"%f.hp,x+98,mid+5,14,ink,1,true)
 			txt("%d"%f.ac(),x+126,mid+5,13,DIM,1)
 			var cd:=PackedStringArray()
-			for value in f.cd:
+			for value in f.cd.slice(0,f.direct_size()):
 				cd.append(str(ceili(value)) if value>0 else "·")
 			txt((" ".join(cd) if f.role!=B.WATER else "%ds"%ceili(f.life)) if f.hp>0 else "—",x+181,mid+5,13,DIM,1)
-			txt(f.describe(),x+262,mid+5,12,GOLD if f.queued else ink,1)
+			var state:String=f.describe()
+			if not f.pending.is_empty(): state=state.left(3)+" +"+str(f.pending.size())
+			txt(state,x+262,mid+5,12,GOLD if f.queued or not f.pending.is_empty() else ink,1)
 			draw_rect(Rect2(x+12,y+h-5,281,3),INK)
 			draw_rect(Rect2(x+12,y+h-5,281.0*f.hp/f.max_hp,3),hue)
 			y+=h
@@ -557,10 +654,16 @@ func roster() -> void:
 
 func slot_rect(i:int) -> Rect2:
 	if not game.custom: return SKILL_HIT[i]
+	var main:int=game.units[selected[0]].direct_size()
+	if i>=main: return Rect2(389+(i-main)*178,616,168,62)
 	return Rect2(389+i*178,693,168,79)
 
 func describe_skill(k:int) -> String:
-	if game.custom: return B.hint(k)
+	if game.custom:
+		var caster=game.units[selected[0]]
+		var instant:="  ·  首次瞬发" if caster.role==B.MAGE and not caster.used_spells.has(k) else ""
+		if caster.tree: return B.describe_skill(k,caster.level,caster.main)+instant
+		return B.skill_hint(k,caster.level,caster.main)+instant
 	match k:
 		B.HAMMER: return "选择敌人  ·  射程 %d  ·  命中 %d 点并眩晕 %s 秒"%[B.RANGE[k],B.POWER[k],B.STUN_TIME]
 		B.CLAP: return "周围 %d  ·  命中 %d 点，移速降低 %d%% 持续 %s 秒"%[B.RANGE[k],B.POWER[k],roundi((1-B.SLOW_FACTOR)*100),B.SLOW_TIME]
@@ -570,16 +673,37 @@ func describe_skill(k:int) -> String:
 		B.BLINK: return "左键选择落点  ·  最远 %d  ·  无需掷骰"%B.RANGE[k]
 	return ""
 
+func matrix_cell(row:int,col:int) -> Rect2:
+	return Rect2(416+col*167,335+row*56,161,50)
+
+func draw_matrix(f:B.Fighter) -> void:
+	plate(Rect2(349,280,752,285),PANEL,GOLD)
+	txt("F",380,315,19,GOLD,1,true)
+	for i in 4:
+		txt(B.HOTKEYS[i],496+i*167,315,17,GOLD,1,true)
+		txt(B.HOTKEYS[i],380,366+i*56,17,GOLD if i==book_row else LIGHT,1,true)
+		for j in 4:
+			var box:=matrix_cell(i,j)
+			var k:int=B.BOOK[i][j]
+			var slot:=f.skills.find(k)
+			var tint:=DIM
+			if slot>=0 and f.uses.get(k,1)>0 and f.cd[slot]<=0:
+				tint=GOLD if box.has_point(pointer) or i==book_row else BLUE
+			plate(box,Color("25485d") if slot>=0 else INK,tint if slot>=0 else OUTLINE,4)
+			if slot>=0: emblem(box.position+Vector2(25,25),4+k,tint,0.75)
+			txt(B.SKILLS[k],box.position.x+48,box.position.y+31,15,tint,0,slot>=0)
+
 func footer() -> void:
 	if selected.is_empty(): return
 	var f = game.units[selected[0]]
 	var left:=151 if game.custom else 296
-	plate(Rect2(left,681,238+178*f.skills.size() if game.custom else 606,106))
+	plate(Rect2(left,681,238+178*f.direct_size() if game.custom else 606,106))
 	portrait(f,Vector2(left+43,734),1.42)
 	txt(B.CHARACTERS[f.face][2] if f.face>=0 else B.ROLES[f.role],left+87,719,19,LIGHT,0,true)
 	txt("%d / %d  ·  AC %d"%[f.hp,f.max_hp,f.ac()],left+87,745,15,DIM)
 	if selected.size()>1: txt("已选 %d 人    Tab 切换"%selected.size(),left+87,770,13,BLUE)
-	elif game.custom: txt("命中 +%d   ·   %s"%[f.bonus,B.ROLES[f.role]],left+87,770,13,BLUE)
+	elif f.marked>=0: txt("对红%d  命中 +%d  伤害 +%d"%[f.marked%game.team_size+1,f.bonus+f.main,B.SMITE_DAMAGE],left+87,770,12,GOLD)
+	elif game.custom: txt("命中 %+d   重击 %s"%[f.bonus+f.training,B.DamageRules.interval(f.crit_min)],left+87,770,13,BLUE)
 	if f.role == B.WATER:
 		txt("水元素    剩余 %d 秒"%ceili(f.life),713,742,19,BLUE,1,true)
 		return
@@ -589,27 +713,52 @@ func footer() -> void:
 		var rect:Rect2 = slot_rect(i)
 		var x := rect.position.x
 		var hover := rect.has_point(pointer)
-		var hue := GOLD if aiming == k or hover else (BLUE if f.cd[i]<=0 else DIM)
-		plate(rect,Color("28404e") if hover or aiming == k else Color("1a303b"),hue,5)
-		emblem(Vector2(x+31,733),4+k,hue,1.16)
-		txt(B.HOTKEYS[i],x+60,722,17,GOLD,0,true)
-		txt("就绪" if f.cd[i] <= 0 else "%.1f 秒"%f.cd[i],x+87,721,14,hue)
-		txt(B.SKILLS[k],x+60,752,18,LIGHT,0,true)
-		if f.cd[i]>0: draw_rect(Rect2(x+5,765,(rect.size.x-10)*f.cd[i]/B.CD[k],3),GOLD)
+		var row:int=i-f.direct_size()
+		var key:String
+		if row>=0: key="F"+B.HOTKEYS[row]+B.HOTKEYS[B.BOOK[row].find(k)]
+		else: key=f.keys()[i]
+		var follow:bool=k==B.HOOK and f.has(k)
+		var empty:bool=f.uses.get(k,1)<=0
+		var highlight:bool=aiming==k or hover or (row>=0 and book_owner==f.id and book_row==row)
+		var hue:=GOLD if highlight else (BLUE if (f.cd[i]<=0 or follow) and not empty else DIM)
+		plate(rect,Color("28404e") if highlight else Color("1a303b"),hue,5)
+		var y:=rect.get_center().y
+		emblem(Vector2(x+28,y),4+k,hue,1.0)
+		txt(key,x+54,y-7,14,GOLD,0,true)
+		var ready:="瞬发" if game.custom and f.role==B.MAGE and not f.used_spells.has(k) else "就绪"
+		if k in f.uses: ready+=" ×%d"%f.uses[k]
+		if f.cd[i]>0: ready="%.1f 秒"%f.cd[i]
+		if follow: ready="追击"
+		if empty: ready="本战用尽"
+		txt(ready,x+101,y-7,13,hue)
+		txt(B.SKILLS[k],x+54,y+19,17,DIM if empty else LIGHT,0,true)
+		if empty: draw_rect(rect,Color(0,0,0,0.23))
+		elif f.cd[i]>0 and not follow: draw_rect(Rect2(x+5,rect.end.y-6,(rect.size.x-10)*f.cd[i]/B.CD[k],3),GOLD)
 		if hover: hint = describe_skill(k)
 	if aiming>=0: hint = describe_skill(aiming)+"    Esc 取消"
 	if attack_mode: hint = "选择攻击目标或地点    Esc 取消"
 	if note_time > 0: hint = note
-	if hint != "":
-		plate(Rect2(177,630,847,39),PANEL,GOLD)
-		txt(hint,599,656,16,LIGHT,1)
+	if book_owner==f.id:
+		draw_matrix(f)
+		hint="法术矩阵    F → 选择行 Q / W / E / R" if book_row<0 else "法术矩阵    F → "+B.HOTKEYS[book_row]+" → 选择已准备的列"
+	if hint != "" and not chat.visible:
+		var top:=569 if f.direct_size()<f.skills.size() else 630
+		plate(Rect2(123,top,986,39),PANEL,GOLD)
+		txt(hint,616,top+26,15,LIGHT,1)
+	if game.custom and Rect2(left,681,238,106).has_point(pointer) and not chat.visible:
+		plate(Rect2(151,485,568,122),PANEL,GOLD)
+		txt("等级 %d     BAB %+d     强韧 %+d     反射 %+d     意志 %+d"%[f.level,f.bab,f.saves[0],f.saves[1],f.saves[2]],171,519,16,GOLD)
+		for i in 6: txt("%s %d"%[B.ABILITY_NAMES[i],f.scores[i]],171+88*i,554,15,LIGHT)
+		txt("重击 %s ×2    临时生命 %d    抗性  %s"%[B.DamageRules.interval(f.crit_min),f.buffer,B.DamageRules.summary(f.resists)],171,587,15,BLUE)
 
 func _draw() -> void:
 	if game == null: return
 	for zone in game.zones:
-		circle(zone.pos,B.AREA[B.GREASE],Color("c69644") if zone.side==0 else Color("ff864f"),0.45,3)
+		if zone.kind==B.MINE and zone.side==1: continue
+		var fill:Color={B.WEB:Color("c7dbdc"),B.DARK:Color("53276f"),B.SLEET:Color("63c8ea"),B.MINE:RED}.get(zone.kind,Color("c69644"))
+		circle(zone.pos,90 if zone.kind==B.MINE else B.AREA[zone.kind],fill,0.35,3)
 		var mark:Vector2 = arena.screen(zone.pos)
-		txt("油区 %.1f"%(zone.end-game.elapsed),mark.x,mark.y,15,GOLD,1,true,true)
+		txt("%s %.1f"%[B.SKILLS[zone.kind],zone.end-game.elapsed],mark.x,mark.y,15,GOLD,1,true,true)
 	for f in game.units:
 		if f.preparing==B.CLEAVE:
 			circle(f.pos,B.AREA[B.CLEAVE],GOLD,0.10)
@@ -646,9 +795,13 @@ func _draw() -> void:
 		if show_log:
 			plate(LOG_AREA,PANEL)
 			for j in mini(9,game.history.size()):
-				txt(game.history[j],34,185+j*25,13,LIGHT if j==0 else DIM)
+				var entry:String=game.history[j]
+				var size:=13
+				while size>10 and font.get_string_size(entry,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>LOG_AREA.size.x-24: size-=1
+				txt(entry,34,185+j*25,size,LIGHT if j==0 else DIM)
 	roster()
 	footer()
+	if game.custom: chat.render(self)
 	plate(Rect2(1120,664,295,123))
 	txt("左键选人 / 框选    右键移动 / 攻击",1137,694,15,LIGHT)
 	txt("QWER 技能    空格 暂停    Esc 取消",1137,720,15,LIGHT)

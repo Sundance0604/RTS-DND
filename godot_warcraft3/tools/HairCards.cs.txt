@@ -1,0 +1,69 @@
+using System;
+using System.IO;
+using System.Linq;
+using LSLib.Granny.Model;
+
+// The first UV stays intact for a supplied atlas. UV2 measures distance
+// across and along each connected strip, used by the procedural material.
+public static class HairCards {
+    public static void Write(Root root, string path, string[] rig) {
+        var mesh = root.Meshes.Single();
+        var verts = mesh.PrimaryVertexData.Vertices;
+        int n = verts.Count;
+        var tri = mesh.PrimaryTopology.Indices;
+        if (n == 0 || tri == null || tri.Count % 3 != 0)
+            throw new InvalidDataException("Expected indexed SGT hair");
+        var parent = Enumerable.Range(0,n).ToArray();
+        int Find(int x) {
+            while (parent[x]!=x) { parent[x]=parent[parent[x]]; x=parent[x]; }
+            return x;
+        }
+        for (int t=0; t<tri.Count; t+=3) {
+            int r=Find(tri[t]);
+            parent[Find(tri[t+1])]=r;
+            parent[Find(tri[t+2])]=r;
+        }
+        var umin=Enumerable.Repeat(float.PositiveInfinity,n).ToArray();
+        var vmin=(float[])umin.Clone();
+        var umax=Enumerable.Repeat(float.NegativeInfinity,n).ToArray();
+        var vmax=(float[])umax.Clone();
+        for(int i=0;i<n;i++){
+            int r=Find(i);
+            var uv=verts[i].TextureCoordinates0;
+            umin[r]=Math.Min(umin[r],uv.X); umax[r]=Math.Max(umax[r],uv.X);
+            vmin[r]=Math.Min(vmin[r],uv.Y); vmax[r]=Math.Max(vmax[r],uv.Y);
+        }
+        int head=Array.IndexOf(rig,"Head_M"), neck=Array.IndexOf(rig,"Neck_M"), chest=Array.IndexOf(rig,"Chest_M");
+        if (Math.Min(head, Math.Min(neck,chest)) < 0 || rig.Length!=82)
+            throw new InvalidDataException("Expected the 82-bone preview rig");
+        using var w=new BinaryWriter(File.Create(path));
+        w.Write(n);
+        for(int i=0;i<n;i++){
+            int r=Find(i);
+            var uv=verts[i].TextureCoordinates0;
+            w.Write((uv.X-umin[r])/Math.Max(.0001f,umax[r]-umin[r]));
+            w.Write((uv.Y-vmin[r])/Math.Max(.0001f,vmax[r]-vmin[r]));
+        }
+        for(int i=0;i<n;i++){
+            var col=verts[i].Color0;
+            w.Write(col.X); w.Write(col.Y); w.Write(col.Z);
+            w.Write((Find(i)*.61803398875f)%1f);
+        }
+        for (int i=0;i<n;i++){ w.Write(head); w.Write(neck); w.Write(chest); w.Write(0); }
+        // The game-specific spring joints do not exist on the preview
+        // skeleton. Blend continuously down the neck to the shoulder line.
+        for (int i=0;i<n;i++){
+            var v=verts[i];
+            float fall=Math.Clamp((1.665f-v.Position.Y)/.21f,0f,1f);
+            float pinned=0;
+            for(int k=0;k<4;k++)
+                if (v.BoneWeights[k]>0 && mesh.BoneBindings[v.BoneIndices[k]].BoneName=="Chest_M")
+                    pinned+=v.BoneWeights[k]/255f;
+            float x=fall*fall*(3-2*fall);
+            float h=(1-x)*(1-x)*(1-pinned);
+            float mid=2*x*(1-x)*(1-pinned);
+            w.Write(h); w.Write(mid); w.Write(Math.Max(0f,1-h-mid)); w.Write(0f);
+        }
+        Console.WriteLine($"Hair: {n} vertices, {tri.Count/3} triangles, {parent.Distinct().Count()} islands.");
+    }
+}
