@@ -21,7 +21,7 @@ func check(value:bool,label:String):
 
 func run():
 	var arena=Arena.new()
-	check(arena.game.configure(Demo.roster()),"roster")
+	check(arena.game.configure(Demo.default_roster()),"roster")
 	root.add_child(arena)
 	arena.set_physics_process(false)
 	arena.set_process(false)

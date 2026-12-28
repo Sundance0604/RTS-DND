@@ -83,7 +83,7 @@ func _ready() -> void:
 	hud.arena = self
 	hud.game = game
 	canvas.add_child(hud)
-	build_sounds()
+	if DisplayServer.get_name() != "headless": build_sounds()
 	game.cue.connect(on_cue)
 	if skin.loadout.demo.enabled: game.skill_released.connect(show_skill)
 	sync(0.0)

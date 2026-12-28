@@ -16,6 +16,9 @@ static func active() -> bool:
 static func roster() -> Array:
 	if not active(): return B.restore()
 	if FileAccess.file_exists(SAVE): return B.restore(SAVE)
+	return default_roster()
+
+static func default_roster() -> Array:
 	var teams := [[],[]]
 	for side in 2:
 		for i in 3:

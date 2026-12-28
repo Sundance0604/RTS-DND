@@ -98,7 +98,6 @@ class Fighter:
 	var cd := [0.0, 0.0]
 	var stun := 0.0
 	var slow := 0.0
-	var life := 0.0
 	var swing := 0.0
 	var attack_index := -1
 	var motion_id := 0
@@ -197,7 +196,6 @@ var restart := 0.0
 
 var teams := []
 var team_size := 3
-var custom := false
 var zones := []
 var history: Array[String] = []
 var auto_blue := false
@@ -206,14 +204,13 @@ func configure(data:Array) -> bool:
 	if not valid(data): return false
 	teams = data.duplicate(true)
 	team_size = teams[0].size()
-	custom = true
 	bout = 0
 	scores = [0,0]
 	new_round()
 	return true
 
 func _init() -> void:
-	new_round()
+	configure(defaults(3,true))
 
 func new_round() -> void:
 	units.clear()
@@ -226,72 +223,52 @@ func new_round() -> void:
 	restart = 0.0
 	history.clear()
 	zones.clear()
-	if custom:
-		for side in 2:
-			for i in team_size:
-				var c:Dictionary = teams[side][i]
-				var st := stats(c)
-				var f := Fighter.new()
-				f.id = units.size()
-				f.role = st.role
-				f.side = side
-				f.face = c.face
-				f.equipment = c.get("equipment",{}).duplicate()
-				f.max_hp = st.hp
-				f.hp = st.hp
-				f.base_ac = st.ac
-				f.level = st.level
-				f.scores = st.scores
-				f.saves = st.saves
-				f.bab = st.bab
-				f.tree = c.has("branch")
-				f.branch = st.branch
-				f.feats = st.feats
-				f.crit_min = st.crit
-				f.resists = st.resists
-				f.race = c.get("race",0)
-				f.prey = c.get("prey",0)
-				f.agent = c.get("agent",STR)
-				f.initial_scores = st.scores.duplicate()
-				f.main = st.mod_main
-				f.con = st.mod_con
-				f.bonus = st.bonus
-				f.skills = active_skills(c)
-				if f.tree:
-					for k in f.skills:
-						if k in LIMITS: f.uses[k]=LIMITS[k]
-				f.cd.resize(f.skills.size())
-				f.cd.fill(0.0)
-				f.facing = Vector2.RIGHT if side==0 else Vector2.LEFT
-				var y := (0.5*(team_size-1)-i)*minf(192,960.0/maxi(1,team_size-1))
-				f.pos = Vector2(-f.facing.x*[310,475,375,0,300,375][f.role],y)
-				if team_size>=5:
-					var rank := i%2
-					var count := int((team_size+1-rank)/2)
-					f.pos = Vector2(-f.facing.x*(295+rank*235), ((count-1)*0.5-int(i/2))*245+(rank-0.5)*92)
-				units.append(f)
-		return
-	for i in 8:
-		var f := Fighter.new()
-		f.id = i
-		f.side = int(i >= 3 and i < 6 or i == 7)
-		f.role = i % 3 if i < 6 else WATER
-		f.skills = [2*f.role,2*f.role+1] if f.role!=WATER else []
-		f.max_hp = HP[f.role]
-		f.base_ac = AC[f.role]
-		f.bonus = BONUS[f.role]
-		f.facing = Vector2.RIGHT if f.side == 0 else Vector2.LEFT
-		if i < 6:
-			f.pos = SPAWN[f.role]
-			f.pos.x *= f.facing.x
-			f.hp = HP[f.role]
-		else:
-			f.dead_time = 2.0
-		units.append(f)
+	for side in 2:
+		for i in team_size:
+			var c:Dictionary = teams[side][i]
+			var st := stats(c)
+			var f := Fighter.new()
+			f.id = units.size()
+			f.role = st.role
+			f.side = side
+			f.face = c.face
+			f.equipment = c.get("equipment",{}).duplicate()
+			f.max_hp = st.hp
+			f.hp = st.hp
+			f.base_ac = st.ac
+			f.level = st.level
+			f.scores = st.scores
+			f.saves = st.saves
+			f.bab = st.bab
+			f.tree = c.has("branch")
+			f.branch = st.branch
+			f.feats = st.feats
+			f.crit_min = st.crit
+			f.resists = st.resists
+			f.race = c.get("race",0)
+			f.prey = c.get("prey",0)
+			f.agent = c.get("agent",STR)
+			f.initial_scores = st.scores.duplicate()
+			f.main = st.mod_main
+			f.con = st.mod_con
+			f.bonus = st.bonus
+			f.skills = active_skills(c)
+			if f.tree:
+				for k in f.skills:
+					if k in LIMITS: f.uses[k]=LIMITS[k]
+			f.cd.resize(f.skills.size())
+			f.cd.fill(0.0)
+			f.facing = Vector2.RIGHT if side==0 else Vector2.LEFT
+			var y := (0.5*(team_size-1)-i)*minf(192,960.0/maxi(1,team_size-1))
+			f.pos = Vector2(-f.facing.x*[310,475,375,0,300,375][f.role],y)
+			if team_size>=5:
+				var rank := i%2
+				var count := int((team_size+1-rank)/2)
+				f.pos = Vector2(-f.facing.x*(295+rank*235), ((count-1)*0.5-int(i/2))*245+(rank-0.5)*92)
+			units.append(f)
 
 func enemy(a: Fighter, b: int) -> bool:
 	if b<0 or b>=units.size() or units[b].hp<=0 or units[b].side==a.side: return false
-	if not custom: return true
 	var target:=units[b]
 	if target.hidden(): return false
 	for zone in zones:
@@ -317,7 +294,7 @@ func target_ok(f:Fighter,k:int,t:int) -> bool:
 		if k==COUNTER and (not enemy(f,t) or units[t].preparing==NONE or units[t].role!=MAGE): return false
 		if k==HOOK and f.has(HOOK) and t!=f.hook_target: return false
 		if k==SMITE_EVIL and f.marked==t: return false
-		return enemy(f,t) and (k!=HOLD or units[t].role!=WATER)
+		return enemy(f,t)
 	if k in FRIEND:
 		return t>=0 and t<units.size() and units[t].side==f.side and units[t].hp>0 and (k not in [HEAL,LAY_HANDS] or units[t].hp<units[t].max_hp)
 	return k!=WIND or f.hp<f.max_hp
@@ -384,7 +361,7 @@ func apply_command(f:Fighter) -> void:
 		f.queued = false
 		return
 	f.preparing = NONE
-	if custom and f.order=="cast" and f.skill in [POWER_HIT,HASTE,WIND]:
+	if f.order=="cast" and f.skill in [POWER_HIT,HASTE,WIND]:
 		f.queued = false
 		if f.recovery>0: f.cancel_attack()
 		return
@@ -908,33 +885,6 @@ func tactics(side:int) -> void:
 			elif d>RANGE[k]: continue
 			if command(f.id,"cast",p,target,k,true): break
 
-func strike(a: Fighter,b: Fighter,k: int,damage: int) -> void:
-	if b.hp <= 0: return
-	var die := rng.randi_range(1,20)
-	var add: int = HIT_BONUS[k] if k >= 0 and HIT_BONUS[k] >= 0 else BONUS[a.role]
-	var armor: int = AC[b.role]
-	var hit := die+add >= armor
-	var prefix := ""
-	if k >= 0: prefix = ["飞锤 ","敲地 ","冰风暴 ","","刀扇 ",""][k]
-	if not hit:
-		damage = floori(damage * ON_MISS[k]) if k >= 0 else 0
-		if damage > 0: prefix += "半伤 "
-	a.last = "%d+%d/%d" % [die,add,armor]
-	b.hp = maxi(0,b.hp-damage)
-	if damage > 0: b.flash = 0.17
-	cue.emit("hit" if damage > 0 else "miss",b.pos,b.id,prefix+("−%d"%damage if damage else "未中"))
-	if b.hp == 0:
-		b.reset_action()
-		b.velocity = Vector2.ZERO
-		b.stun = 0.0
-		cue.emit("down",b.pos,b.id,"")
-	elif hit and k == HAMMER:
-		b.stun = STUN_TIME
-		b.cancel_attack()
-		b.velocity = Vector2.ZERO
-	elif hit and k == CLAP:
-		b.slow = SLOW_TIME
-
 func launch(f: Fighter,t: int,k: int) -> void:
 	var m := Missile.new()
 	m.a = f.id
@@ -942,7 +892,7 @@ func launch(f: Fighter,t: int,k: int) -> void:
 	m.generation = units[t].generation
 	m.skill = k
 	m.pos = f.pos
-	m.speed = HAMMER_SPEED if k == HAMMER else (900.0 if k in [NET,MAGIC] else (1000.0 if k==DART else MISSILE_SPEED))
+	m.speed = 900.0 if k in [NET,MAGIC] else (1000.0 if k==DART else MISSILE_SPEED)
 	m.add=f.bonus
 	m.blessed=f.has(BLESS)
 	shots.append(m)
@@ -962,74 +912,7 @@ func projectiles(dt: float) -> void:
 		if m.pos.distance_to(b.pos) <= 18:
 			shots.remove_at(i)
 			projectile_arrived.emit(m.skill,b.pos)
-			if custom:
-				resolve(a,b,m.skill,m)
-				continue
-			strike(a,b,m.skill,POWER[HAMMER] if m.skill == HAMMER else DAMAGE[a.role])
-
-func summon(f: Fighter) -> void:
-	var i := 6+f.side
-	var w := Fighter.new()
-	w.id = i
-	w.side = f.side
-	w.role = WATER
-	w.generation = units[i].generation+1
-	w.pos = (f.pos+Vector2(105 if f.side == 0 else -105,-80)).limit_length(RADIUS)
-	w.facing = f.facing
-	w.hp = HP[WATER]
-	w.max_hp = w.hp
-	w.base_ac = AC[WATER]
-	w.bonus = BONUS[WATER]
-	w.life = WATER_LIFE
-	units[i] = w
-	cue.emit("water",w.pos,i,"")
-
-func cast(f: Fighter,k: int,t: int,point: Vector2) -> void:
-	if f.stun > 0 or f.hp <= 0 or f.cd[k%2] > 0: return
-	if k == HAMMER and not enemy(f,t): return
-	f.cd[k%2] = CD[k]
-	f.cancel_attack()
-	f.begin_motion()
-	f.casting = k
-	f.pose = 0.38
-	f.last = SKILLS[k]
-	skill_released.emit(k,f.pos,units[t].pos if k==HAMMER else point)
-	if point.distance_to(f.pos) > 1: f.facing = f.pos.direction_to(point)
-	match k:
-		HAMMER:
-			launch(f,t,k)
-		SUMMON:
-			summon(f)
-		BLINK:
-			cue.emit("blink",f.pos,f.id,"")
-			f.pos = blink_point(f,point)
-			cue.emit("blink",f.pos,f.id,"")
-		_:
-			var center := point if k == ICE else f.pos
-			var radius: float = ICE_RADIUS if k == ICE else RANGE[k]
-			cue.emit("ice" if k == ICE else ("clap" if k == CLAP else "fan"),center,f.id,"")
-			for b in units:
-				if enemy(f,b.id) and center.distance_to(b.pos) <= radius:
-					strike(f,b,k,POWER[k])
-
-func red_turn() -> void:
-	for i in range(3,6):
-		var f := units[i]
-		if f.hp == 0 or f.stun > 0: continue
-		var t := nearest(f)
-		if t < 0: continue
-		var p := units[t].pos
-		var d := f.pos.distance_to(p)
-		match f.role:
-			WARRIOR:
-				if f.cd[0] <= 0 and d <= RANGE[HAMMER]: cast(f,HAMMER,t,p)
-				elif f.cd[1] <= 0 and d <= RANGE[CLAP]: cast(f,CLAP,t,f.pos)
-			MAGE:
-				if f.cd[1] <= 0: cast(f,SUMMON,t,f.pos)
-				elif f.cd[0] <= 0 and d <= RANGE[ICE]: cast(f,ICE,t,p)
-			ROGUE:
-				if f.cd[0] <= 0 and d <= RANGE[FAN]: cast(f,FAN,t,f.pos)
-				elif f.cd[1] <= 0 and d > RANGE[FAN] and d <= RANGE[BLINK]: cast(f,BLINK,t,p)
+			resolve(a,b,m.skill,m)
 
 # Open-ground steering. Walk around an intervening body; resolve overlap
 # separately so an attack target can't be pushed away indefinitely.
@@ -1089,11 +972,10 @@ func step_attack(f: Fighter,dt: float) -> void:
 		f.victim = NONE
 		f.victim_generation = NONE
 		f.recovery = BACKSWING
-		if f.role == MAGE or f.role == WATER:
+		if f.role == MAGE:
 			launch(f,b.id,NONE)
 		else:
-			if custom: resolve(f,b,NONE)
-			else: strike(f,b,NONE,DAMAGE[f.role])
+			resolve(f,b,NONE)
 		return
 	if f.recovery > 0.0:
 		f.recovery = maxf(0.0,f.recovery-dt)
@@ -1127,13 +1009,6 @@ func step_fighter(f: Fighter,dt: float) -> void:
 	if f.hp <= 0:
 		f.dead_time += dt
 		return
-	if f.role == WATER:
-		f.life -= dt
-		if f.life <= 0.00001:
-			f.hp = 0
-			f.reset_action()
-			cue.emit("water",f.pos,f.id,"")
-			return
 	for j in f.cd.size():
 		f.cd[j] = maxf(0,f.cd[j]-dt)
 		if f.cd[j] < 0.00001: f.cd[j] = 0.0
@@ -1151,37 +1026,21 @@ func step_fighter(f: Fighter,dt: float) -> void:
 		return
 	f.motion_age+=dt
 	if f.queued: apply_command(f)
-	if custom:
-		if not f.pending.is_empty():
-			if f.preparing==NONE and f.order=="" and f.recovery>0:
-				f.recovery=maxf(0.0,f.recovery-dt)
-				return
-			progress_plan(f,dt)
-		if f.preparing!=NONE:
-			f.remaining-=dt
-			if f.preparing==CLEAVE and f.order=="move": walk(f,f.dest,dt)
-			if f.remaining<=0.00001: execute_spell(f,f.preparing,f.aim_id,f.aim,true,dt)
+	if not f.pending.is_empty():
+		if f.preparing==NONE and f.order=="" and f.recovery>0:
+			f.recovery=maxf(0.0,f.recovery-dt)
 			return
-		if f.order=="cast":
-			if f.has(NET) and f.skill in MOVEMENT: return
-			execute_spell(f,f.skill,f.target,f.dest,false,dt)
-			return
-		if f.has(NET): return
-	if f.order == "cast":
-		var k := f.skill
-		var point := f.dest
-		if k == HAMMER:
-			if not enemy(f,f.target):
-				f.reset_action()
-				return
-			point = units[f.target].pos
-		if (k == HAMMER or k == ICE) and f.pos.distance_to(point) > RANGE[k]:
-			walk(f,point,dt,f.target)
-			return
-		var t := f.target
-		f.reset_action()
-		cast(f,k,t,point)
+		progress_plan(f,dt)
+	if f.preparing!=NONE:
+		f.remaining-=dt
+		if f.preparing==CLEAVE and f.order=="move": walk(f,f.dest,dt)
+		if f.remaining<=0.00001: execute_spell(f,f.preparing,f.aim_id,f.aim,true,dt)
 		return
+	if f.order=="cast":
+		if f.has(NET) and f.skill in MOVEMENT: return
+		execute_spell(f,f.skill,f.target,f.dest,false,dt)
+		return
+	if f.has(NET): return
 	if f.order == "move" or f.order == "follow":
 		if f.order == "follow":
 			if units[f.target].hp <= 0:
@@ -1205,33 +1064,21 @@ func tick(dt: float) -> void:
 			if restart <= 0.00001: new_round()
 		return
 	elapsed += dt
-	if custom:
-		for i in range(zones.size()-1,-1,-1):
-			if zones[i].end<=elapsed+0.00001: zones.remove_at(i)
-		for f in units:
-			if f.hp>0: status_tick(f,dt)
+	for i in range(zones.size()-1,-1,-1):
+		if zones[i].end<=elapsed+0.00001: zones.remove_at(i)
+	for f in units:
+		if f.hp>0: status_tick(f,dt)
 	projectiles(dt)
 	for f in units: step_fighter(f,dt)
 	separate()
 	if elapsed+0.00001 >= next_ai:
 		next_ai += AI_PERIOD
-		if custom:
-			tactics(1)
-			if auto_blue: tactics(0)
-		else: red_turn()
-	if custom:
-		var alive:=[false,false]
-		for f in units:
-			if f.hp>0: alive[f.side]=true
-		if not alive[0] or not alive[1]:
-			winner=0 if alive[0] else (1 if alive[1] else 2)
-			if winner<2: scores[winner]+=1
-			restart=RESTART_TIME
-		return
-	for team in 2:
-		var j := team*3
-		if units[j].hp + units[j+1].hp + units[j+2].hp == 0:
-			winner = 1-team
-			scores[winner] += 1
-			restart = RESTART_TIME
-			return
+		tactics(1)
+		if auto_blue: tactics(0)
+	var alive:=[false,false]
+	for f in units:
+		if f.hp>0: alive[f.side]=true
+	if not alive[0] or not alive[1]:
+		winner=0 if alive[0] else (1 if alive[1] else 2)
+		if winner<2: scores[winner]+=1
+		restart=RESTART_TIME

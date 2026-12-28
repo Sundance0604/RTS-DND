@@ -7,10 +7,7 @@ var lineup := []
 var switching := false
 
 func _ready() -> void:
-	if "--classic" in OS.get_cmdline_user_args():
-		start_match([])
-	else:
-		show_draft()
+	show_draft()
 
 func clear_screen() -> void:
 	if current:
@@ -27,16 +24,15 @@ func show_draft() -> void:
 	add_child(current)
 
 func request_match(data:Array) -> void:
-	if switching: return
+	if switching or not Draft.B.valid(data): return
 	switching=true
 	call_deferred("start_match",data)
 
 func start_match(data:Array) -> void:
 	clear_screen()
 	var arena= Arena.instantiate()
-	if not data.is_empty():
-		lineup=data.duplicate(true)
-		arena.game.configure(lineup)
+	lineup=data.duplicate(true)
+	arena.game.configure(lineup)
 	arena.back_to_draft.connect(return_to_draft)
 	current=arena
 	add_child(arena)

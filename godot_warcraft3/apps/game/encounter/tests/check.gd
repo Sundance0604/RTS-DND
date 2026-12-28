@@ -36,6 +36,8 @@ func click(pos:Vector2) -> void:
 
 func run() -> void:
 	arena = Scene.instantiate()
+	check(arena.game.team_size==3 and arena.game.units.size()==6 and arena.game.units.all(func(f): return f.tree),"default NvN career match")
+	check(arena.game.configure(B.defaults()),"free skill roster")
 	root.add_child(arena)
 	await process_frame
 	await process_frame
@@ -69,9 +71,10 @@ func run() -> void:
 	key(KEY_ESCAPE)
 	key(KEY_S)
 	check(sim.units[0].order=="stop","S still stops")
+	key(KEY_F2)
 	key(KEY_Q)
 	key(KEY_SPACE)
-	check(not sim.paused and ui.aiming==B.HAMMER,"Space preserves aim")
+	check(not sim.paused and ui.aiming==B.ICE,"Space preserves aim")
 	key(KEY_SPACE)
 	key(KEY_ESCAPE)
 	check(sim.paused and ui.aiming<0,"cancel without resuming")
@@ -102,31 +105,27 @@ func run() -> void:
 	click(arena.screen(Vector2(235,0)))
 	check(sim.units[1].dest.distance_to(Vector2(235,0))<0.02 and sim.units[1].queued,"ice click point")
 	key(KEY_F3)
-	click(ui.SKILL_HIT[1].get_center())
-	check(ui.aiming==B.BLINK,"click W button")
-	await process_frame
-	click(arena.screen(Vector2(400,335)))
-	check(sim.units[2].dest.distance_to(Vector2(160,155))<0.03,"blink preview clamped")
-	key(KEY_F1)
-	key(KEY_Q)
-	click(arena.screen(sim.units[3].pos,0.8))
-	check(sim.units[0].skill==B.HAMMER and sim.units[0].target==3,"targeted hammer")
+	click(ui.slot_rect(0).get_center())
+	check(ui.aiming==B.NET,"click net button")
+	var enemy=sim.units[5]
+	enemy.pos=Vector2(120,-192)
+	click(arena.screen(enemy.pos,0.8))
+	check(sim.units[2].skill==B.NET and sim.units[2].target==5,"targeted net")
 	for i in 300: sim.tick(DT)
-	check(sim.elapsed==0 and sim.units[3].hp==96 and sim.units[2].pos.x==-320,"paused no changes")
+	check(sim.elapsed==0 and sim.units[2].pos.x==-375,"paused no changes")
 	key(KEY_SPACE)
-	sim.tick(DT)
-	check(sim.shots.size()==1 and sim.units[0].cd[0]==7,"hammer released")
+	for i in 14: sim.tick(DT)
+	check(sim.shots.size()==1 and sim.units[2].cd[0]>0,"net released")
 	arena.sync(DT)
-	check(arena.flights.size()==1,"hammer art created")
-	check(sim.units[2].pos.distance_to(Vector2(160,155))<0.1 and sim.units[2].cd[1]==5,"blink position")
-	check(sim.units[3].hp in [80,88] and sim.units[1].cd[0]==8,"ice hit or half")
+	check(sim.units[1].cd[0]>0,"ice released")
 	key(KEY_SPACE)
 	var start:Vector2=sim.shots[0].pos
+	var remaining:float=sim.units[1].cd[0]
 	var clip_position:float=arena.actors[0].player.current_animation_position
 	for i in 120: sim.tick(DT)
 	arena.sync(2.0)
 	check(is_equal_approx(clip_position,arena.actors[0].player.current_animation_position),"pause model animation")
-	check(sim.shots[0].pos==start and sim.units[1].cd[0]==8,"pause flight and cooldown")
+	check(sim.shots[0].pos==start and sim.units[1].cd[0]==remaining,"pause flight and cooldown")
 	key(KEY_SPACE)
 	for i in 52: sim.tick(DT)
 	await process_frame
@@ -134,21 +133,7 @@ func run() -> void:
 	check(sim.paused and sim.shots.is_empty() and sim.bout==2,"restart cleanly")
 	ui.submit("-auto")
 	check(not sim.auto_next,"auto off")
-	key(KEY_F2)
-	key(KEY_W)
-	key(KEY_SPACE)
-	sim.tick(DT)
-	check(sim.units[6].hp==35 and sim.units[6].side==0,"water elemental")
-	check(sim.command(6,"move",Vector2(-590,75)),"summon controlled")
-	var life_before_pause:float = sim.units[6].life
-	sim.paused=true
-	for i in 900: sim.tick(DT)
-	check(sim.units[6].life==life_before_pause,"summon clock frozen")
 	sim.paused=false
-	sim.next_ai=10000.0
-	for f in sim.units: f.order="stop"
-	for i in 900: sim.tick(DT)
-	check(sim.units[6].hp==0,"summon expired")
 	for i in [3,4,5]: sim.units[i].hp=0
 	sim.tick(DT)
 	check(sim.scores[0]==1 and sim.winner==0,"round won")
@@ -158,56 +143,14 @@ func run() -> void:
 	for i in 480: sim.tick(DT)
 	check(sim.bout==3 and sim.paused and sim.scores[0]==1,"eight second restart")
 	await process_frame
-	test_rules()
 	test_turns()
 	test_interrupts()
-	test_bouts()
 	print("Assertions: ",checks,"     Failures: ",errors)
 	quit(1 if errors else 0)
 
-func test_rules() -> void:
-	var sim := B.new()
-	sim.rng.seed = 451
-	var rogue := sim.units[2]
-	var blocked := sim.units[5].pos
-	var landing := sim.blink_point(rogue,blocked)
-	check(sim.landing_clear(rogue,landing) and landing.distance_to(rogue.pos)<=600.01,"blocked blink preview")
-	sim.command(2,"cast",blocked,-1,B.BLINK)
-	sim.paused=false
-	sim.tick(DT)
-	check(rogue.pos.distance_to(landing)<0.01,"occupied landing matches preview")
-	sim.new_round()
-	var f := sim.units[0]
-	var b := sim.units[3]
-	for k in [-1,0,1,2,4]:
-		var seen := {}
-		for i in 160:
-			b.hp=96
-			b.stun=0
-			b.slow=0
-			sim.strike(f,b,k,16)
-			var roll := int(f.last.get_slice("+",0))
-			seen[roll] = true
-			var hit := roll+(7 if k==2 else 6)>=16
-			check(b.hp==(80 if hit else (88 if k==2 else 96)),"roll "+str(k))
-			check((b.stun>0)==(hit and k==0) and (b.slow>0)==(hit and k==1),"control "+str(k))
-		check(seen.size()==20,"D20 coverage")
-	sim.new_round()
-	sim.units[1].pos=Vector2(-800,0)
-	sim.command(1,"cast",Vector2(500,0),-1,B.ICE)
-	sim.paused=false
-	sim.tick(DT)
-	check(sim.units[1].cd[0]==0 and sim.units[1].velocity.length()>0,"approach first")
-	sim.new_round()
-	for i in [3,4,5]: sim.units[i].pos=Vector2(0,0)
-	sim.units[2].pos=Vector2(0,50)
-	sim.cast(sim.units[2],B.FAN,-1,Vector2.ZERO)
-	check(sim.units[2].cd[0]==6 and sim.units[0].hp==96,"fan no friendly fire")
-	sim.cast(sim.units[0],B.CLAP,-1,Vector2.ZERO)
-	check(sim.units[0].cd[1]==8,"clap")
-
 func duel(role: int, degrees := 0.0):
 	var sim := B.new()
+	sim.configure(B.defaults())
 	sim.rng.seed = 451
 	sim.paused = false
 	sim.next_ai = 10000.0
@@ -287,10 +230,7 @@ func test_interrupts() -> void:
 	sim.command(1,"move",Vector2(300,300))
 	check(f.recovery == 0 and f.swing > 0,"move cancels backswing only")
 	for i in 20: sim.tick(DT)
-	var expected := RandomNumberGenerator.new()
-	expected.seed = 451
-	expected.randi_range(1,20)
-	check(sim.shots.is_empty() and sim.rng.state == expected.state,"launched shot rolls exactly once")
+	check(sim.shots.is_empty() and sim.history.size()==1,"launched shot resolves exactly once")
 
 	sim = duel(B.WARRIOR)
 	for i in 20: sim.tick(DT)
@@ -298,12 +238,12 @@ func test_interrupts() -> void:
 	sim.tick(DT)
 	check(sim.rng.state == initial,"no release behind attacker")
 	for i in 20: sim.tick(DT)
-	check(sim.rng.state == expected.state,"one release after realignment")
+	check(sim.history.size()==1,"one release after realignment")
 	sim = duel(B.WARRIOR)
 	sim.tick(DT)
 	sim.units[3].pos = Vector2(175,0)
 	for i in 20: sim.tick(DT)
-	check(sim.rng.state == expected.state,"motion buffer preserves a committed attack")
+	check(sim.history.size()==1,"motion buffer preserves a committed attack")
 	sim.units[3].pos = Vector2(115,0)
 	for i in 75: sim.tick(DT)
 	check(sim.units[0].victim == B.NONE,"no early second swing")
@@ -318,23 +258,3 @@ func test_interrupts() -> void:
 			"death": sim.units[3].hp = 0
 		sim.tick(DT)
 		check(sim.units[0].victim == B.NONE and sim.rng.state == initial,"cancel on "+reason)
-
-func test_bouts() -> void:
-	var sim := B.new()
-	var longest := 0.0
-	var total := 0.0
-	for n in 60:
-		sim.new_round()
-		sim.rng.seed = n+1
-		sim.paused=false
-		if n%2==1:
-			sim.command(0,"cast",Vector2.ZERO,3,B.HAMMER)
-			sim.command(1,"cast",Vector2.ZERO,-1,B.SUMMON)
-			sim.command(2,"attack",Vector2.ZERO,4)
-		for i in 5400:
-			sim.tick(DT)
-			if sim.winner>=0: break
-		check(sim.winner>=0,"stalemate "+str(n))
-		longest=maxf(longest,sim.elapsed)
-		total+=sim.elapsed
-	print("60 matches, average ",snappedf(total/60,0.1)," s, max ",snappedf(longest,0.1)," s")

@@ -233,7 +233,6 @@ func choose(action:String) -> void:
 			elif not B.save_teams(teams,saved_path): notice="保存失败，请检查存档目录。"
 			elif action=="play": enter.emit(teams.duplicate(true))
 			else: notice="已保存两队阵容、装备、属性和技能。"
-		"classic": enter.emit([])
 	update_model()
 	queue_redraw()
 
@@ -308,8 +307,7 @@ func _draw() -> void:
 	button("count:1",Rect2(686,24,44,43),"+",false,GOLD,23)
 	label("每队 1–8 人",750,53,15,DIM)
 	if button("mode",Rect2(345,25,123,41),"职业树" if c.has("branch") else "自由配技",true,hue,16): tip="点击切换当前角色的职业树 / 自由配技，保留等级、属性和装备。技能和专长恢复默认。"
-	button("old",Rect2(848,25,98,41),"旧阵容",false,GOLD,15)
-	button("classic",Rect2(960,25,147,41),"经典 3v3")
+	button("old",Rect2(975,25,132,41),"旧阵容",false,GOLD,15)
 	button("load",Rect2(1121,25,132,41),"载入阵容")
 	button("save",Rect2(1267,25,140,41),"保存阵容")
 	panel(Rect2(30,112,279,593))

@@ -14,7 +14,7 @@ func read_source()->Dictionary:
 	if not previous.is_empty(): return previous
 	var shell:=OS.get_environment("RTSDND_STAGE_SHELL")
 	if shell.is_empty(): shell="pwsh.exe"
-	var script:=ProjectSettings.globalize_path("res://../../Read-ShowcaseStage.ps1").simplify_path()
+	var script:=ProjectSettings.globalize_path("res://../../tools/stage/Read-ShowcaseStage.ps1").simplify_path()
 	var result:=[]
 	var args:=PackedStringArray(["-NoProfile","-NonInteractive","-File",script])
 	var source:=OS.get_environment("RTSDND_STAGE_ROOT")

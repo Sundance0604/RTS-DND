@@ -40,6 +40,9 @@ func run() -> void:
 	view.teams=B.defaults()
 	await process_frame
 	await process_frame
+	check(not view.buttons.has("classic"),"single encounter mode")
+	host.request_match([])
+	check(not host.switching,"reject empty rosters")
 	for id in B.CHARACTERS.size():
 		if id%4==0:
 			click(view,"face:"+str(id))
@@ -80,7 +83,7 @@ func run() -> void:
 	var arena=host.current
 	var sim=arena.game
 	var hud=arena.hud
-	check(sim.custom and sim.team_size==3 and sim.units.size()==6,"deploy match")
+	check(sim.team_size==3 and sim.units.size()==6,"deploy match")
 	check(sim.units[0].face==5 and sim.units[3].face==2 and sim.units[0].max_hp==46,"models and stats")
 	var mouse:=InputEventMouseButton.new()
 	mouse.pressed=true

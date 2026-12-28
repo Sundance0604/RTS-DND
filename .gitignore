@@ -1,1 +1,31 @@
 .research/
+/pak-get-acl-recovery/
+*.pak
+
+# Keep the extraction workspace local by default. Track only tool sources
+# and the selected binding scripts, never a second copy of the game.
+/pak-get/*
+!/pak-get/TOOLS.md
+!/pak-get/Play-Ashe.cmd
+!/pak-get/tools/
+/pak-get/tools/*
+!/pak-get/tools/*.py
+!/pak-get/tools/ashe/
+/pak-get/tools/ashe/*
+!/pak-get/tools/ashe/*.py
+!/pak-get/tools/bg3pak/
+/pak-get/tools/bg3pak/*
+!/pak-get/tools/bg3pak/*.cs
+!/pak-get/tools/bg3pak/*.csproj
+!/pak-get/tools/bg3pak/LICENSE*
+!/pak-get/tools/stage-gap/
+/pak-get/tools/stage-gap/*
+!/pak-get/tools/stage-gap/*.ps1
+!/pak-get/LOLBIND/
+/pak-get/LOLBIND/*
+!/pak-get/LOLBIND/ashe/
+/pak-get/LOLBIND/ashe/*
+!/pak-get/LOLBIND/ashe/scripts/
+/pak-get/LOLBIND/ashe/scripts/**
+!/pak-get/LOLBIND/ashe/scripts/**/
+!/pak-get/LOLBIND/ashe/scripts/**/*.gd

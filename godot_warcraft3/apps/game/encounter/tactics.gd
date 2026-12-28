@@ -214,7 +214,6 @@ func run(sim:B,current:Array,text:String,point:=Vector2.ZERO) -> Dictionary:
 		return success(["SELECT id FROM allies WHERE role='warrior' ORDER BY hp LIMIT 1",
 			"all | attack (SELECT id FROM enemies WHERE ac < 16 ORDER BY hp LIMIT 1)",
 			"表   allies / enemies / units    字段   slot role hp max_hp hp_pct ac x y casting selected controlled"])
-	if not game.custom: return fail("战术指令用于 NvN 模式，按 B 重新配队")
 	if line.length()>768: return fail("命令过长")
 	var append:=line.begins_with("+")
 	if append: line=line.substr(1).strip_edges()

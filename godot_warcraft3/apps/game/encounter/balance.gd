@@ -1,5 +1,5 @@
 extends RefCounted
-## Balance preset. Role and skill columns follow the enums below.
+## Preserve role and skill IDs for saved teams and art indexes, including retired slots.
 enum { WARRIOR, MAGE, ROGUE, WATER, PALADIN, RANGER }
 enum { HAMMER, CLAP, ICE, SUMMON, FAN, BLINK, CLEAVE, POWER_HIT, WIND, HASTE, BLESS, GREASE, MAGIC, ENLARGE, HOLD, NET, DART, HEAL, LAY_HANDS, DIVINE_SMITE, SMITE_EVIL,
 	CHARGE, MUTAGEN, OVERLOAD, DANCE, HOOK, VEIL, MINE, FROST, WEB, INVIS, SLEET, PHANTASM, SHIELD, SLEEP, FALSE_LIFE, ARMOR, BURN, THUNDER, DECOY, MIST, MIRROR, DARK, COUNTER, FIREBALL, QUICKEN, DISPEL }
@@ -9,8 +9,6 @@ const SKILLS = ["风暴之锤", "雷霆一击", "冰风暴", "召唤水元素", 
 	"炽锋突进","突变剂","过载","利刃之舞","追影刃","疾风步","地雷","冷冻射线","蛛网术","隐形术","雪雨暴","魅影杀手","护盾术","睡眠术","虚假生命","法师护甲","燃烧之手","雷鸣波","无声幻影","迷踪步","镜影术","黑暗术","法术反制","火球术","加速术","解除魔法"]
 const HP = [96, 54, 68, 35, 88,68]
 const AC = [16, 12, 14, 12, 19,14]
-const BONUS = [6, 5, 7, 5, 6,7]
-const DAMAGE = [8, 5, 7, 5, 8,7]
 # Level 1, no bonuses: Darius, Soraka, Akali, water summon, Leona.
 # One point of movement speed is one simulation unit per second.
 const HERO_PERIOD := 1.0 / 0.625
@@ -41,26 +39,16 @@ const CD = [7.0, 8.0, 8.0, 18.0, 6.0, 5.0, 7,6,12,11,10,9,6,12,10,9,7,7,10,6,12,
 const RANGE = [600.0, 300.0, 800.0, 0.0, 350.0, 600.0, 300,0,0,0,650,750,800,600,650,600,700,650,165,150,800,
 	370,0,0,410,580,0,450,680,720,540,800,660,0,650,0,600,280,235,520,460,0,650,660,760,620,660]
 const RADIUS = 878.0
-const SPAWN = [Vector2(-235,0), Vector2(-470,165), Vector2(-320,-205)]
 const NONE = -1
 
-## Per-skill values, ordered HAMMER .. BLINK. Negative bonus uses the caster's.
-const POWER = [12, 10, 16, 0, 13, 0]
-const HIT_BONUS = [-1, -1, 7, -1, -1, -1]
-const ON_MISS = [0.0, 0.0, 0.5, 0.0, 0.0, 0.0]
 const ICE_RADIUS := 260.0
-const STUN_TIME := 1.5
-const SLOW_TIME := 2.0
 const SLOW_FACTOR := 0.5
-const WATER_LIFE := 15.0
-const HAMMER_SPEED := 1280.0
 const MISSILE_SPEED := 840.0
 const SEPARATION := 103.0
 const AI_START := 1.8
 const AI_PERIOD := 1.0
 const RESTART_TIME := 8.0
 
-# Custom encounter rules. Legacy damage tables above remain available in classic mode.
 const SMITE_DAMAGE := 4
 const OATH = [LAY_HANDS,DIVINE_SMITE,SMITE_EVIL]
 const POOLS = [[CLEAVE,POWER_HIT,WIND,HASTE],[BLESS,GREASE,MAGIC,ICE,ENLARGE,HOLD,HEAL],[FAN,BLINK,NET,DART],[],OATH]

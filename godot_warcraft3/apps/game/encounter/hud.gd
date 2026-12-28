@@ -9,7 +9,6 @@ const DIM = Color("adc0c5")
 const PANEL = Color("10222bef")
 const OUTLINE = Color("75694f")
 const INK = Color("0b1720")
-const SKILL_HIT = [Rect2(534,693,172,79),Rect2(717,693,172,79)]
 const PAUSE_BUTTON = Rect2(516,22,154,47)
 const BACK := Rect2(23,77,193,40)
 const LOG_BUTTON := Rect2(23,124,193,33)
@@ -45,7 +44,6 @@ func _ready() -> void:
 	bold.font_weight = 700
 	add_child(chat)
 	chat.setup(font)
-	if not game.custom: chat.placeholder_text="-p    -r    -cam    -auto"
 	chat.text_submitted.connect(submit)
 	game.skipped.connect(func(id,reason): chat.add_line("已跳过  蓝%d  %s"%[id+1,reason],GOLD))
 
@@ -82,15 +80,13 @@ func submit(text:String) -> void:
 			game.auto_next = not game.auto_next
 			say("已开启自动连战" if game.auto_next else "已关闭自动连战")
 		_:
-			if game.custom:
-				var result:=Tactics.new().run(game,selected,line,arena.terrain(pointer))
-				chat.add_line("我   "+line,BLUE)
-				for msg in result.lines: chat.add_line(msg,LIGHT if result.ok else RED)
-				if not result.ok and chat.visible:
-					chat.grab_focus()
-					return
-				if not result.ids.is_empty(): selected.assign(result.ids)
-			else: say("-p 暂停    -r 重开    -cam 回中    -auto 连战")
+			var result:=Tactics.new().run(game,selected,line,arena.terrain(pointer))
+			chat.add_line("我   "+line,BLUE)
+			for msg in result.lines: chat.add_line(msg,LIGHT if result.ok else RED)
+			if not result.ok and chat.visible:
+				chat.grab_focus()
+				return
+			if not result.ids.is_empty(): selected.assign(result.ids)
 	chat.close()
 
 func cancel_input() -> void:
@@ -290,7 +286,7 @@ func _input(ev:InputEvent) -> void:
 			aiming = -1
 			attack_mode = false
 			return
-		if game.custom and (LOG_BUTTON.has_point(pointer) or (show_log and LOG_AREA.has_point(pointer))): return
+		if (LOG_BUTTON.has_point(pointer) or (show_log and LOG_AREA.has_point(pointer))): return
 		for i in row_hits:
 			if row_hits[i].has_point(pointer):
 				direct(pointer,false,i)
@@ -298,7 +294,7 @@ func _input(ev:InputEvent) -> void:
 		direct(pointer,false)
 		return
 	if ev.button_index != MOUSE_BUTTON_LEFT: return
-	if game.custom and OrderChat.BUTTON.has_point(pointer):
+	if OrderChat.BUTTON.has_point(pointer):
 		start_chat()
 		get_viewport().set_input_as_handled()
 		return
@@ -308,10 +304,10 @@ func _input(ev:InputEvent) -> void:
 	if BACK.has_point(pointer):
 		arena.back_to_draft.emit()
 		return
-	if game.custom and LOG_BUTTON.has_point(pointer):
+	if LOG_BUTTON.has_point(pointer):
 		show_log=not show_log
 		return
-	if game.custom and show_log and LOG_AREA.has_point(pointer): return
+	if show_log and LOG_AREA.has_point(pointer): return
 	if selected.is_empty(): return
 	for i in game.units[selected[0]].skills.size():
 		if slot_rect(i).has_point(pointer):
@@ -337,7 +333,7 @@ func effect(kind:String,at:Vector2,actor:int,detail:String) -> void:
 	var life := 0.58
 	if kind in ["hit","miss"]: life = 1.12
 	elif kind == "ice": life = 0.84
-	if game.custom and kind in ["buff","control","hit","miss","heal"]:
+	if kind in ["buff","control","hit","miss","heal"]:
 		# Keep one flash per target and show the full sequence in the combat log.
 		for i in range(effects.size()-1,-1,-1):
 			var old:=effects[i]
@@ -511,8 +507,7 @@ func bars() -> void:
 			p.y -= 38
 		labels.append(label)
 		var hue := BLUE if f.side == 0 else RED
-		var title: String = B.ROLES[f.role]
-		if game.custom: title = str(f.id%game.team_size+1)+" "+title
+		var title: String = str(f.id%game.team_size+1)+" "+B.ROLES[f.role]
 		if f.status()!="": title=f.status()
 		elif f.stun > 0: title = "眩晕"
 		elif f.slow > 0: title = "减速"
@@ -604,9 +599,6 @@ func emblem(p:Vector2,id:int,c:Color,scale_factor:=1.0) -> void:
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 
 func portrait(f,p:Vector2,scale_factor:float) -> void:
-	if f.role==B.WATER:
-		emblem(p,f.role,BLUE if f.side==0 else RED,scale_factor)
-		return
 	var icon:Texture2D=arena.skin.portrait(f.face if f.face>=0 else 4*f.role+f.side)
 	var rect:=Rect2(p-Vector2.ONE*18*scale_factor,Vector2.ONE*36*scale_factor)
 	if icon: draw_texture_rect(icon,rect,false,Color.WHITE if f.hp>0 else Color("666666"))
@@ -620,11 +612,10 @@ func roster() -> void:
 	for side in 2:
 		var hue := BLUE if side==0 else RED
 		var ids:=range(side*game.team_size,(side+1)*game.team_size)
-		if not game.custom and game.units[6+side].hp>0: ids.append(6+side)
 		plate(Rect2(x,y,305,47+ids.size()*h),PANEL,Color(hue,0.56))
 		txt("蓝队" if side==0 else "红队",x+14,y+25,17,hue,0,true)
 		txt("HP   AC",x+110,y+24,13,DIM,1)
-		txt("直发冷却" if game.custom else "冷却",x+183,y+24,13,DIM,1)
+		txt("直发冷却",x+183,y+24,13,DIM,1)
 		txt("行动",x+261,y+24,13,DIM,1)
 		y+=34
 		for i in ids:
@@ -637,13 +628,13 @@ func roster() -> void:
 				draw_rect(Rect2(x+5,y,3,h),hue)
 			var mid:=float(y)+h*0.45
 			portrait(f,Vector2(x+24,mid),minf(0.77,h/49.0))
-			txt(str(i%game.team_size+1)+B.ROLES[f.role] if f.role!=B.WATER else "水元素",x+40,mid+5,12,ink)
+			txt(str(i%game.team_size+1)+B.ROLES[f.role],x+40,mid+5,12,ink)
 			txt("%d"%f.hp,x+98,mid+5,14,ink,1,true)
 			txt("%d"%f.ac(),x+126,mid+5,13,DIM,1)
 			var cd:=PackedStringArray()
 			for value in f.cd.slice(0,f.direct_size()):
 				cd.append(str(ceili(value)) if value>0 else "·")
-			txt((" ".join(cd) if f.role!=B.WATER else "%ds"%ceili(f.life)) if f.hp>0 else "—",x+181,mid+5,13,DIM,1)
+			txt(" ".join(cd) if f.hp>0 else "—",x+181,mid+5,13,DIM,1)
 			var state:String=f.describe()
 			if not f.pending.is_empty(): state=state.left(3)+" +"+str(f.pending.size())
 			txt(state,x+262,mid+5,12,GOLD if f.queued or not f.pending.is_empty() else ink,1)
@@ -653,25 +644,15 @@ func roster() -> void:
 		y+=25
 
 func slot_rect(i:int) -> Rect2:
-	if not game.custom: return SKILL_HIT[i]
 	var main:int=game.units[selected[0]].direct_size()
 	if i>=main: return Rect2(389+(i-main)*178,616,168,62)
 	return Rect2(389+i*178,693,168,79)
 
 func describe_skill(k:int) -> String:
-	if game.custom:
-		var caster=game.units[selected[0]]
-		var instant:="  ·  首次瞬发" if caster.role==B.MAGE and not caster.used_spells.has(k) else ""
-		if caster.tree: return B.describe_skill(k,caster.level,caster.main)+instant
-		return B.skill_hint(k,caster.level,caster.main)+instant
-	match k:
-		B.HAMMER: return "选择敌人  ·  射程 %d  ·  命中 %d 点并眩晕 %s 秒"%[B.RANGE[k],B.POWER[k],B.STUN_TIME]
-		B.CLAP: return "周围 %d  ·  命中 %d 点，移速降低 %d%% 持续 %s 秒"%[B.RANGE[k],B.POWER[k],roundi((1-B.SLOW_FACTOR)*100),B.SLOW_TIME]
-		B.ICE: return "射程 %d  ·  半径 %d  ·  命中 %d 点，未中 %d 点"%[B.RANGE[k],B.ICE_RADIUS,B.POWER[k],floori(B.POWER[k]*B.ON_MISS[k])]
-		B.SUMMON: return "召唤水元素  ·  %d 生命  ·  可操控 %s 秒"%[B.HP[B.WATER],B.WATER_LIFE]
-		B.FAN: return "周围 %d  ·  命中 %d 点，未中 %d 点"%[B.RANGE[k],B.POWER[k],floori(B.POWER[k]*B.ON_MISS[k])]
-		B.BLINK: return "左键选择落点  ·  最远 %d  ·  无需掷骰"%B.RANGE[k]
-	return ""
+	var caster=game.units[selected[0]]
+	var instant:="  ·  首次瞬发" if caster.role==B.MAGE and not caster.used_spells.has(k) else ""
+	if caster.tree: return B.describe_skill(k,caster.level,caster.main)+instant
+	return B.skill_hint(k,caster.level,caster.main)+instant
 
 func matrix_cell(row:int,col:int) -> Rect2:
 	return Rect2(416+col*167,335+row*56,161,50)
@@ -696,17 +677,14 @@ func draw_matrix(f:B.Fighter) -> void:
 func footer() -> void:
 	if selected.is_empty(): return
 	var f = game.units[selected[0]]
-	var left:=151 if game.custom else 296
-	plate(Rect2(left,681,238+178*f.direct_size() if game.custom else 606,106))
+	var left:=151
+	plate(Rect2(left,681,238+178*f.direct_size(),106))
 	portrait(f,Vector2(left+43,734),1.42)
 	txt(B.CHARACTERS[f.face][2] if f.face>=0 else B.ROLES[f.role],left+87,719,19,LIGHT,0,true)
 	txt("%d / %d  ·  AC %d"%[f.hp,f.max_hp,f.ac()],left+87,745,15,DIM)
 	if selected.size()>1: txt("已选 %d 人    Tab 切换"%selected.size(),left+87,770,13,BLUE)
 	elif f.marked>=0: txt("对红%d  命中 +%d  伤害 +%d"%[f.marked%game.team_size+1,f.bonus+f.main,B.SMITE_DAMAGE],left+87,770,12,GOLD)
-	elif game.custom: txt("命中 %+d   重击 %s"%[f.bonus+f.training,B.DamageRules.interval(f.crit_min)],left+87,770,13,BLUE)
-	if f.role == B.WATER:
-		txt("水元素    剩余 %d 秒"%ceili(f.life),713,742,19,BLUE,1,true)
-		return
+	else: txt("命中 %+d   重击 %s"%[f.bonus+f.training,B.DamageRules.interval(f.crit_min)],left+87,770,13,BLUE)
 	var hint := ""
 	for i in f.skills.size():
 		var k:int = f.skills[i]
@@ -725,7 +703,7 @@ func footer() -> void:
 		var y:=rect.get_center().y
 		emblem(Vector2(x+28,y),4+k,hue,1.0)
 		txt(key,x+54,y-7,14,GOLD,0,true)
-		var ready:="瞬发" if game.custom and f.role==B.MAGE and not f.used_spells.has(k) else "就绪"
+		var ready:="瞬发" if f.role==B.MAGE and not f.used_spells.has(k) else "就绪"
 		if k in f.uses: ready+=" ×%d"%f.uses[k]
 		if f.cd[i]>0: ready="%.1f 秒"%f.cd[i]
 		if follow: ready="追击"
@@ -745,7 +723,7 @@ func footer() -> void:
 		var top:=569 if f.direct_size()<f.skills.size() else 630
 		plate(Rect2(123,top,986,39),PANEL,GOLD)
 		txt(hint,616,top+26,15,LIGHT,1)
-	if game.custom and Rect2(left,681,238,106).has_point(pointer) and not chat.visible:
+	if Rect2(left,681,238,106).has_point(pointer) and not chat.visible:
 		plate(Rect2(151,485,568,122),PANEL,GOLD)
 		txt("等级 %d     BAB %+d     强韧 %+d     反射 %+d     意志 %+d"%[f.level,f.bab,f.saves[0],f.saves[1],f.saves[2]],171,519,16,GOLD)
 		for i in 6: txt("%s %d"%[B.ABILITY_NAMES[i],f.scores[i]],171+88*i,554,15,LIGHT)
@@ -789,19 +767,18 @@ func _draw() -> void:
 	txt("战术暂停",124,51,17,LIGHT,0,true)
 	plate(BACK,PANEL,OUTLINE)
 	txt("B   重新配队",119,104,16,GOLD,1,true)
-	if game.custom:
-		plate(LOG_BUTTON,PANEL,GOLD if show_log else OUTLINE)
-		txt("L   战斗记录",118,146,15,LIGHT,1,true,true)
-		if show_log:
-			plate(LOG_AREA,PANEL)
-			for j in mini(9,game.history.size()):
-				var entry:String=game.history[j]
-				var size:=13
-				while size>10 and font.get_string_size(entry,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>LOG_AREA.size.x-24: size-=1
-				txt(entry,34,185+j*25,size,LIGHT if j==0 else DIM)
+	plate(LOG_BUTTON,PANEL,GOLD if show_log else OUTLINE)
+	txt("L   战斗记录",118,146,15,LIGHT,1,true,true)
+	if show_log:
+		plate(LOG_AREA,PANEL)
+		for j in mini(9,game.history.size()):
+			var entry:String=game.history[j]
+			var size:=13
+			while size>10 and font.get_string_size(entry,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>LOG_AREA.size.x-24: size-=1
+			txt(entry,34,185+j*25,size,LIGHT if j==0 else DIM)
 	roster()
 	footer()
-	if game.custom: chat.render(self)
+	chat.render(self)
 	plate(Rect2(1120,664,295,123))
 	txt("左键选人 / 框选    右键移动 / 攻击",1137,694,15,LIGHT)
 	txt("QWER 技能    空格 暂停    Esc 取消",1137,720,15,LIGHT)

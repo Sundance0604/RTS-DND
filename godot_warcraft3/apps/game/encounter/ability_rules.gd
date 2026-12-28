@@ -1,6 +1,5 @@
 extends "balance.gd"
-## Pathfinder 1e single-class progression. NvN only. The classic arena has
-## its own fixed attack, AC and spell rules.
+## Pathfinder 1e single-class progression.
 enum { STR, DEX, CON, INTEL, WIS, CHA }
 enum { FORT, REFLEX, WILL }
 const ABILITY_NAMES := ["力量","敏捷","体质","智力","感知","魅力"]

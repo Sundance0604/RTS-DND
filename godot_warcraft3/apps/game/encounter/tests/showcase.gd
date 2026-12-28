@@ -26,6 +26,7 @@ func capture(tag:String):
 
 func run():
 	var draft=Draft.new()
+	draft.teams=Demo.default_roster()
 	root.add_child(draft)
 	await process_frame
 	var roster:Array=draft.teams.duplicate(true)
