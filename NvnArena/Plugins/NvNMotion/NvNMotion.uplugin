@@ -1,0 +1,21 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "NvN Motion",
+  "Category": "Animation",
+  "EnabledByDefault": true,
+  "CanContainContent": false,
+  "Modules": [
+    {
+      "Name": "NvNMotion",
+      "Type": "Runtime",
+      "LoadingPhase": "PreDefault"
+    },
+    {
+      "Name": "NvNMotionGraph",
+      "Type": "UncookedOnly",
+      "LoadingPhase": "PreDefault"
+    }
+  ]
+}

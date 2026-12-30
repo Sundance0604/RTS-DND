@@ -1,0 +1,6 @@
+{
+ "FileVersion": 3,
+ "EngineAssociation": "5.8",
+ "Modules": [{"Name":"NvnArena","Type":"Runtime","LoadingPhase":"Default"}],
+ "Plugins": [{"Name":"NvNMotion","Enabled":true},{"Name":"Niagara","Enabled":true}]
+}
