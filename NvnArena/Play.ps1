@@ -1,9 +1,16 @@
 param(
     [switch]$Check, [switch]$NoFX, [switch]$Quick, [switch]$Build, [switch]$BuildOnly,
-    [string]$UE = $env:UE_ROOT,
+    [switch]$Benchmark, [switch]$Expedition, [switch]$MarchAudit, [string]$UE = $env:UE_ROOT,
     [int]$Width = 1440, [int]$Height = 810
 )
 $ErrorActionPreference = 'Stop'
+if ($MarchAudit -and !($Check -and $Expedition)) { throw 'Use -MarchAudit with -Check -Expedition' }
+if ($Expedition -and ($Benchmark -or $Quick)) { throw 'Use -Expedition separately from -Quick or -Benchmark' }
+if ($Benchmark) {
+    if ($Quick -or $Check) { throw 'Use -Benchmark separately from -Quick or -Check' }
+    $Width = 1920
+    $Height = 1080
+}
 if (!$UE) {
     $UE = (Get-ItemProperty 'HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.8' -ErrorAction SilentlyContinue).InstalledDirectory
     if (!$UE) { $UE = 'D:\software\epic\download\UE_5.8' }
@@ -48,20 +55,48 @@ New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $params = @('"' + $project + '"') + @('/Game/Match','-game','-NoSound','-NoSplash','-NoLiveCoding','-NoP4',
           '-windowed',"-ResX=$Width","-ResY=$Height",'-ForceRes','-NoVSync','-NoScreenMessages')
 if ($NoFX) { $params += '-I1NoFX' }
-if ($Check) {
+if ($Expedition) {
+    if (!(Test-Path -LiteralPath "$PSScriptRoot/Content/FirstPerson/Lvl_FirstPerson.umap")) {
+        throw 'Missing island assets. Run Import-Island.ps1 once with the local island copy.'
+    }
+    $params[1] = '/Game/FirstPerson/Lvl_FirstPerson?game=/Script/NvnArena.ArenaMode'
+    $params += '-NvnExpedition'
+}
+if ($Check -or $Benchmark) {
     $mode = if ($NoFX) { 'nofx' } else { 'check' }
-    $log = Join-Path $logs "$mode.log"
-    $params += @('-RenderOffScreen','-Unattended','-I1Check',('"-abslog=' + $log + '"'))
-    $proc = Start-Process $editor -WorkingDirectory $PSScriptRoot -ArgumentList $params -WindowStyle Hidden -PassThru
-    if (!$proc.WaitForExit(240000)) { throw "Test timed out. See $log" }
-    Select-String -LiteralPath $log -SimpleMatch 'I1:' | ForEach-Object { $_.Line }
-    if ($proc.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'I1: PASS' -Quiet)) {
-        throw "Test failed. See $log"
+    $tag = 'I1:'
+    $test = '-I1Check'
+    if ($Expedition) {
+        $mode = 'island-check'
+        $tag = 'S1:'
+        $test = '-IslandCheck'
+    }
+    if ($Benchmark) {
+        $mode = if ($NoFX) { 'S0-nofx' } else { 'S0-fx' }
+        $tag = 'S0:'
+        $test = '-NvnPerf'
+    }
+    $passes = @($mode)
+    if ($MarchAudit) {
+        $passes = @('march-audit')
+        $params += '-MarchAudit'
+        $tag = 'MarchAudit:'
+    } elseif ($Expedition) { $passes += 'island-resume' }
+    foreach ($pass in $passes) {
+        $log = Join-Path $logs "$pass.log"
+        $runArgs = $params + @('-RenderOffScreen','-Unattended',$test,('"-abslog=' + $log + '"'))
+        if ($pass -eq 'island-resume') { $runArgs += '-IslandResumeCheck' }
+        $proc = Start-Process $editor -WorkingDirectory $PSScriptRoot -ArgumentList $runArgs -WindowStyle Hidden -PassThru
+        if (!$proc.WaitForExit(240000)) { throw "Test timed out. See $log" }
+        Select-String -LiteralPath $log -SimpleMatch $tag | ForEach-Object { $_.Line }
+        if ($proc.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch "$tag PASS" -Quiet)) {
+            throw "Test failed. See $log"
+        }
     }
     return
 }
 if ($Quick) { $params += '-I1Quick' }
-$log = Join-Path $logs 'play.log'
+$log = Join-Path $logs $(if ($Expedition) { 'island.log' } else { 'play.log' })
 $params += ('"-abslog=' + $log + '"')
 Write-Host "Loading NvN Arena. Log: $log"
 $proc = Start-Process $editor -WorkingDirectory $PSScriptRoot -ArgumentList $params -PassThru

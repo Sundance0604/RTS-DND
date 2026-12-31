@@ -197,11 +197,15 @@ void FArena::Test() {
         Phase = 12;
         break;
     case 12:
+        if (S.step == 6)
+            Shot(TEXT("09-ignition"));
         if (S.step == 12)
             Shot(TEXT("09-burst"));
+        if (S.step == 24)
+            Shot(TEXT("09-flame"));
         if (S.step == 48) {
             Require(S.units[3].hp == 98 && S.units[4].hp == 54 && S.units[5].hp == 71, TEXT("fireball damage"));
-            Require(Hits >= 3 && (NoFX || !Impacts.IsEmpty()), TEXT("fireball"));
+            Require(Hits >= 3 && (NoFX ? Impacts.IsEmpty() : Impacts.Num() >= 2), TEXT("fireball"));
             Shot(TEXT("09-fireball"));
             UE_LOG(LogTemp, Display, TEXT("I1: 3v3 step %llu hp %d/%d/%d effects %d"), S.step, S.units[3].hp,
                    S.units[4].hp, S.units[5].hp, Impacts.Num());
@@ -212,9 +216,64 @@ void FArena::Test() {
             Shot(TEXT("10-log"));
         }
         if (S.step == 90) {
-            Phase = 13;
             Return();
             Model->Reset();
+            Model->Teams = Rules.Defaults(2);
+            Model->Teams[0][0] = Rules.CareerMember(12);
+            Model->Teams[0][1].Book[3] = 2; // prepare Quicken instead of Fireball
+            Enter();
+            Require(Playing && S.size == 2, TEXT("support deployment"));
+            if (Finished) return;
+            Width = 1040;
+            Pan = {-120, 125};
+            Select(1);
+            Issue({"cast", S.units[0].pos, 0, nvn::Quicken});
+            Sim.pause(false);
+            Phase = 16;
+        }
+        break;
+    case 16:
+        if (S.step == 15) {
+            Require(S.units[0].has(nvn::Quicken), TEXT("haste on ally"));
+            Shot(TEXT("11-haste"));
+            Select(0);
+            Issue({"move", {200, 160}});
+        }
+        if (S.step == 33)
+            Shot(TEXT("12-haste-run"));
+        if (S.step == 50) {
+            Require(Bodies[0].SpeedTrail.IsValid() == !NoFX, TEXT("haste movement trail"));
+            Shot(TEXT("12-haste-moving"));
+            Phase = 17;
+        }
+        break;
+    case 17:
+        if (S.units[0].hp > 0 && S.units[0].hp < S.units[0].maxHp) {
+            LastHP = S.units[0].hp;
+            Pan = {S.units[0].pos.x, S.units[0].pos.y};
+            Select(0);
+            Issue({"cast", S.units[0].pos, 0, nvn::LayHands});
+            Phase = 18;
+        }
+        Require(S.step < 220 && S.units[0].hp > 0, TEXT("wounded paladin"));
+        break;
+    case 18:
+        if (!S.units[0].available(nvn::LayHands)) {
+            Require(S.units[0].hp > LastHP && !Bodies[0].SpeedTrail.IsValid(), TEXT("healed and stopped"));
+            FreezeStep = S.step;
+            Phase = 19;
+        }
+        Require(S.step < 270, TEXT("lay hands cast"));
+        break;
+    case 19:
+        if (S.step == FreezeStep + 20)
+            Shot(TEXT("13-lay-hands"));
+        if (S.step == FreezeStep + 40)
+            Shot(TEXT("14-healing-aura"));
+        if (S.step >= FreezeStep + 48) {
+            Return();
+            Model->Reset();
+            Phase = 13;
         }
         break;
     case 13: {
@@ -236,7 +295,7 @@ void FArena::Test() {
             FFileHelper::SaveStringToFile(Journal, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM),
             TEXT("event trace"));
         if (!Finished) {
-            UE_LOG(LogTemp, Display, TEXT("I1: PASS draft duel freeze hit reset save load 3v3"));
+            UE_LOG(LogTemp, Display, TEXT("I1: PASS draft duel freeze hit reset save load 3v3 haste lay hands"));
             Finished = true;
             FPlatformMisc::RequestExitWithStatus(false, 0);
         }

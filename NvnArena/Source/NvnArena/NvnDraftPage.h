@@ -54,6 +54,7 @@ public:
 
     FSlateBrush* IconFor(const FString& Key) const {return GetBrush(Key,0,0,false);}
     FSlateFontInfo FontFor(int32 Size,bool Bold=false,int32 Outline=0) const;
+    FSlateFontInfo SongFont(int32 Size) const;
 private:
 	// ---- 绘制上下文（OnPaint 期间有效）--------------------------------
 	mutable FSlateWindowElementList* Out = nullptr;

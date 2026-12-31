@@ -17,6 +17,10 @@ FSlateFontInfo SNvnDraftPage::FontFor(int Size, bool Bold, int Outline) const {
     static auto Heavy = ArenaType::Load(TEXT("msyhbd.ttc"), Regular);
     return ArenaType::Face(Bold ? Heavy : Regular, Size, Outline);
 }
+FSlateFontInfo SNvnDraftPage::SongFont(int32 Size) const {
+    static auto Song = ArenaType::Load(TEXT("simsun.ttc"), Font);
+    return ArenaType::Face(Song, Size, 0);
+}
 FSlateFontInfo SNvnDraftPage::MakeFont(int32 Size, int32 Outline) const {
     return FontFor(Size, false, Outline);
 }
@@ -24,9 +28,8 @@ void SNvnDraftPage::Text(const FString &Value, float X, float BaselineY, int32 S
                          bool Center, bool Strong, bool Shadow) const {
     if (Value.IsEmpty() || !Measure)
         return;
-    static auto Heading = ArenaType::Load(TEXT("simsun.ttc"), Font);
     const bool Serif = Strong && Size >= 16 && !Value.IsNumeric();
-    auto Info = Serif ? ArenaType::Face(Heading, Size, 0) : FontFor(Size, Strong && Size >= 20, 0);
+    auto Info = Serif ? SongFont(Size) : FontFor(Size, Strong && Size >= 20, 0);
     const auto Extent = Measure->Measure(Value, Info);
     const float Left = FMath::RoundToFloat(X - (Center ? Extent.X * .5f : 0));
     const float Top = FMath::RoundToFloat(BaselineY - Extent.Y - Measure->GetBaseline(Info));

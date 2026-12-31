@@ -1,6 +1,8 @@
 #include "Arena.h"
 #include "NvNPlayback.h"
 #include "Engine/World.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -10,6 +12,50 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
+#if WITH_EDITOR
+#include "AssetCompilingManager.h"
+#endif
+
+namespace {
+constexpr auto MissileFX = TEXT("CobaltVFXStarter/Niagara/Arcane/NS_CVX_Arcane_Arcane_Missiles_Arcane");
+constexpr auto MissileHitFX = TEXT("CobaltVFXStarter/Niagara/Arcane/NS_CVX_Arcane_Twinkle_Hit_Arcane");
+constexpr auto FireImpactFX = TEXT("CobaltVFXStarter/Niagara/Fire/NS_CVX_Fire_Fiery_Impact_Classic");
+constexpr auto FireNovaFX = TEXT("EmberLight/Effects/NS_EmberFireNova");
+constexpr auto HealFX = TEXT("CobaltVFXStarter/Niagara/Holy/NS_CVX_Holy_Healing_Aura_Radiant");
+constexpr auto HolyBurstFX = TEXT("HolyLight/Effects/NS_HolyNova");
+constexpr auto SpeedFX = TEXT("CobaltVFXStarter/Niagara/Potions/NS_CVX_Potions_Level_Up_Sapphire");
+constexpr auto SpeedTrailFX = TEXT("CobaltVFXStarter/Niagara/Arcane/NS_CVX_Arcane_Arcane_Missiles_Ethereal");
+UNiagaraSystem *LoadSystem(const FString &Path) {
+    return LoadObject<UNiagaraSystem>(
+        nullptr, *(TEXT("/Game/") + Path + TEXT(".") + FPaths::GetCleanFilename(Path)));
+}
+}
+
+void FArena::PrepareSpellSystems() {
+    // Let Niagara and the materials compile while the player chooses a lineup.
+    for (const TCHAR *Path : {MissileFX, MissileHitFX, FireImpactFX, FireNovaFX, HealFX, HolyBurstFX,
+                              SpeedFX, SpeedTrailFX}) {
+        auto *System = LoadSystem(Path);
+        if (!System) {
+            if (Checking)
+                Require(false, FString(TEXT("missing effect ")) + Path);
+            continue;
+        }
+        SpellSystems.Add(Path, TStrongObjectPtr<UNiagaraSystem>(System));
+#if WITH_EDITOR
+        if (!Checking)
+            System->PollForCompilationComplete();
+#endif
+    }
+#if WITH_EDITOR
+    // A cold DDC can leave short-lived effects unrendered for the entire test.
+    if (Checking) {
+        for (auto &Entry : SpellSystems)
+            Entry.Value->WaitForCompilationComplete(true, false);
+        FAssetCompilingManager::Get().FinishAllCompilation();
+    }
+#endif
+}
 
 FBodyView FArena::Spawn(const FNvnCard &Card) {
     const auto &Info = Rules.Data().Characters[Card.Face];
@@ -114,9 +160,12 @@ void FArena::Preview() {
             FRotator(0, -90 + FMath::RadiansToDegrees(Model->Yaw - Mock.YawDefault), 0));
 }
 void FArena::ClearViews() {
-    for (auto &B : Bodies)
+    for (auto &B : Bodies) {
+        if (auto *C = B.SpeedTrail.Get())
+            C->DestroyComponent();
         if (IsValid(B.Actor))
             B.Actor->Destroy();
+    }
     for (auto &I : Impacts)
         if (auto *C = I.FX.Get())
             C->DestroyComponent();
@@ -140,6 +189,7 @@ void FArena::Sync(double Elapsed, float Alpha) {
         B.Actor->SetActorLocationAndRotation(
             Point(Pos), FRotator(0, 180 - FMath::RadiansToDegrees(FMath::Atan2(F.facing.y, F.facing.x)), 0));
         B.Actor->SetActorHiddenInGame(F.side && F.hidden() && F.hp > 0);
+        SyncSpeedTrail(B, F);
         const int Cast = F.preparing != -1 ? F.preparing : F.casting;
         int Act = !F.hp                             ? -2
                   : F.preparing != -1 || F.pose > 0 ? (Cast >= 0 ? 10 + Cast : 2 + F.attackIndex)
@@ -182,11 +232,38 @@ void FArena::Sync(double Elapsed, float Alpha) {
     });
     Numbers.RemoveAll([&](const FNumber &N) { return State().elapsed + Outro - N.Birth > 1.05; });
 }
+void FArena::SyncSpeedTrail(FBodyView &Body, const nvn::Fighter &Unit) {
+    // The status can end before its timer expires (dispel or loss of concentration).
+    if (NoFX)
+        return;
+    auto *C = Body.SpeedTrail.Get();
+    const bool Active = Unit.hp > 0 && Unit.has(nvn::Quicken) && !Body.Actor->IsHidden() && State().winner < 0;
+    if (!Active || Unit.velocity.sq() <= 1) {
+        if (C) {
+            C->DestroyComponent();
+            Body.SpeedTrail.Reset();
+        }
+        return;
+    }
+    const auto Dir = Point(Unit.velocity).GetSafeNormal();
+    const auto At = Body.Actor->GetActorLocation() - Dir * 28 + FVector(0, 0, 48);
+    if (!C) {
+        C = Particle(SpeedTrailFX, At);
+        if (!C)
+            return;
+        C->SetWorldScale3D(FVector(.48));
+        Body.SpeedTrail = C;
+        Body.TrailBirth = State().elapsed;
+    }
+    C->SetWorldLocationAndRotation(At, Dir.Rotation());
+    C->SetDesiredAge(float(State().elapsed - Body.TrailBirth));
+    C->SetPaused(State().paused);
+}
 UNiagaraComponent *FArena::Particle(const FString &Path, FVector At) {
     if (NoFX)
         return nullptr;
-    auto *Asset = LoadObject<UNiagaraSystem>(
-        nullptr, *(TEXT("/Game/") + Path + TEXT(".") + FPaths::GetCleanFilename(Path)));
+    auto *Prepared = SpellSystems.Find(Path);
+    auto *Asset = Prepared ? Prepared->Get() : LoadSystem(Path);
     if (!Asset)
         return nullptr;
     auto *C = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
@@ -207,9 +284,9 @@ void FArena::Effect(const FString &Path, nvn::Vec Pos, float Height, float Life,
 // Shots have no stable presentation ID. Match volleys from the tail, so the
 // leading missile can disappear on contact without restarting its followers.
 void FArena::SyncFlights() {
-    if (NoFX)
+    if (NoFX || (Flights.IsEmpty() && State().shots.empty()))
         return;
-    TArray<FFlight> Next;
+    NextFlights.Reset(State().shots.size());
     for (auto It = State().shots.rbegin(); It != State().shots.rend(); ++It) {
         auto &M = *It;
         if (M.delay > nvn::Eps || M.skill < 0 || State().winner != -1)
@@ -220,9 +297,9 @@ void FArena::SyncFlights() {
         FFlight Item{nullptr, State().elapsed, M.from, M.to, M.skill};
         if (Index != INDEX_NONE) {
             Item = Flights[Index];
-            Flights.RemoveAt(Index);
+            Flights.RemoveAt(Index, 1, EAllowShrinking::No);
         } else {
-            auto Path = M.skill == nvn::Magic ? TEXT("LSFX/NS_magic_missile_flight")
+            auto Path = M.skill == nvn::Magic ? MissileFX
                         : M.skill == nvn::Net ? TEXT("OriginalFX/NS_WC_net_flight")
                                               : TEXT("OriginalFX/NS_WC_dart_fx");
             Item.FX = Particle(Path, At);
@@ -231,19 +308,67 @@ void FArena::SyncFlights() {
             C->SetWorldLocationAndRotation(At, (Point(State().units[M.to].pos, 92) - At).Rotation());
             C->SetDesiredAge(float(State().elapsed - Item.Birth));
             C->SetPaused(State().paused);
-            Next.Add(Item);
+            NextFlights.Add(Item);
         }
     }
     for (auto &F : Flights)
         if (auto *C = F.FX.Get())
             C->DestroyComponent();
-    Flights = MoveTemp(Next);
+    Swap(Flights, NextFlights);
 }
+static FString ReleasePath(int Skill);
+
+void FArena::PreloadMatchEffects() {
+    TArray<FSoftObjectPath> Paths;
+    auto Queue = [&](const FString &Path) {
+        if (!Path.IsEmpty() && !SpellSystems.Contains(Path))
+            Paths.AddUnique(FSoftObjectPath(TEXT("/Game/") + Path + TEXT(".") + FPaths::GetCleanFilename(Path)));
+    };
+    Queue(TEXT("OriginalFX/NS_WC_dart_fx"));
+    Queue(TEXT("LSFX/NS_magic_missile_impact"));
+    for (const auto &Unit : State().units) {
+        for (int Skill : Unit.skills) {
+            Queue(ReleasePath(Skill));
+            if (Skill == nvn::Cleave)
+                Queue(TEXT("LSFX/NS_cleave_impact"));
+            if (Skill == nvn::DivineSmite)
+                Queue(TEXT("LSFX/NS_smite_impact"));
+            if (Skill == nvn::Net) {
+                Queue(TEXT("OriginalFX/NS_WC_net_flight"));
+                Queue(TEXT("OriginalFX/NS_WC_net_fx"));
+            }
+        }
+    }
+    // Keep the requested assets resident for this lineup only. Particle still handles a late load.
+    PendingCompile.Reset();
+    MatchAssets = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths));
+#if WITH_EDITOR
+    WaitingForEffects = MatchAssets.IsValid();
+#endif
+}
+
+void FArena::WarmNextEffect() {
+#if WITH_EDITOR
+    // Niagara defers editor compilation until activation. Start at most one request per frame.
+    if (WaitingForEffects && MatchAssets->HasLoadCompleted()) {
+        TArray<UObject *> Loaded;
+        MatchAssets->GetLoadedAssets(Loaded);
+        for (int Index = Loaded.Num() - 1; Index >= 0; --Index)
+            if (auto *System = Cast<UNiagaraSystem>(Loaded[Index]))
+                PendingCompile.Add(System);
+        WaitingForEffects = false;
+    }
+    if (!PendingCompile.IsEmpty())
+        if (auto *System = PendingCompile.Pop(EAllowShrinking::No).Get())
+            System->PollForCompilationComplete();
+#endif
+}
+
 void FArena::Process(const nvn::Event &E) {
     if (E.match != State().match || E.round != Round || int64(E.sequence) <= LastEvent)
         return;
     LastEvent = E.sequence;
-    if (Checking)
+    if (Checking || Benchmark)
         Journal += FString::Printf(TEXT("event %llu %d %llu %llu %s %d %d %d %d\n"), E.match, E.round, E.step,
                                    E.sequence, UTF8_TO_TCHAR(E.kind.c_str()), E.actor, E.target, E.skill,
                                    E.amount.value_or(0));
@@ -261,7 +386,8 @@ void FArena::Process(const nvn::Event &E) {
     if (E.kind == "projectile_arrived") {
         ++Arrivals;
         if (E.point && E.skill >= 0)
-            Effect(E.skill == nvn::Net ? TEXT("OriginalFX/NS_WC_net_fx") : TEXT("LSFX/NS_magic_missile_impact"),
+            Effect(E.skill == nvn::Net ? TEXT("OriginalFX/NS_WC_net_fx")
+                   : E.skill == nvn::Magic ? MissileHitFX : TEXT("LSFX/NS_magic_missile_impact"),
                    *E.point, 86, .8f);
     }
     if (E.kind == "skill_contact" && E.point) {
@@ -273,11 +399,40 @@ void FArena::Process(const nvn::Event &E) {
     if (E.kind != "skill_released" || !E.origin || !E.point)
         return;
     ++Releases;
+    if (E.skill == nvn::Fireball) {
+        // Fireball resolves at the aimed ground point on release, without a simulated shot.
+        Effect(FireImpactFX, *E.point, 14, 2.1f);
+        if (auto *C = Particle(FireNovaFX, Point(*E.point, 5))) {
+            C->SetVariableFloat(TEXT("User.Radius"), float(nvn::spell(E.skill).area));
+            Impacts.Add({C, State().elapsed, 1.5, -1, 5});
+        }
+        return;
+    }
+    if (E.skill == nvn::LayHands) {
+        Effect(HealFX, *E.point, 4, 1.35f, E.target);
+        if (auto *C = Particle(HolyBurstFX, Point(*E.point, 6))) {
+            C->SetVariableFloat(TEXT("User.Radius"), 105.f);
+            Impacts.Add({C, State().elapsed, 1.2, E.target, 6});
+        }
+        return;
+    }
+    if (E.skill == nvn::Quicken) {
+        Effect(SpeedFX, *E.point, 4, 1.25f, E.target);
+        return;
+    }
+    const FString Path = ReleasePath(E.skill);
+    if (!Path.IsEmpty()) {
+        bool Self = nvn::spell(E.skill).aim == nvn::Self || nvn::one(E.skill, {6, 21, 24, 37, 38});
+        bool Floor = nvn::spell(E.skill).aim == nvn::Ground || nvn::one(E.skill, {13, 21, 40});
+        Effect(Path, Self ? *E.origin : *E.point, Floor ? 5 : 88, 1.6f, Self ? E.actor : -1);
+    }
+}
+
+static FString ReleasePath(int Skill) {
     static const TMap<int, FString> Effects = {{6, TEXT("cleave_slash")},
                                                {8, TEXT("second_wind_chest")},
                                                {11, TEXT("grease_impact")},
                                                {13, TEXT("enlarge_root")},
-                                               {18, TEXT("heal_chest")},
                                                {20, TEXT("SkillFX/NS_Judgment")},
                                                {21, TEXT("SkillFX/NS_Charge")},
                                                {22, TEXT("SkillFX/NS_Mutagen")},
@@ -302,13 +457,9 @@ void FArena::Process(const nvn::Event &E) {
                                                {41, TEXT("mirror_image")},
                                                {42, TEXT("darkness_impact")},
                                                {43, TEXT("counterspell_success")},
-                                               {44, TEXT("UnityFX/NS_U_Eruption")},
-                                               {45, TEXT("haste_apply")},
                                                {46, TEXT("dispel_impact")}};
-    if (auto *Path = Effects.Find(E.skill)) {
-        bool Self = nvn::spell(E.skill).aim == nvn::Self || nvn::one(E.skill, {6, 21, 24, 37, 38});
-        bool Floor = nvn::spell(E.skill).aim == nvn::Ground || nvn::one(E.skill, {13, 21, 40});
-        Effect(Path->Contains(TEXT("/")) ? *Path : TEXT("LSFX/NS_") + *Path, Self ? *E.origin : *E.point,
-               Floor ? 5 : 88, 1.6f, Self ? E.actor : -1);
-    }
+    const FString *Path = Effects.Find(Skill);
+    if (!Path)
+        return {};
+    return Path->Contains(TEXT("/")) ? *Path : TEXT("LSFX/NS_") + *Path;
 }

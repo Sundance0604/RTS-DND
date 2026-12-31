@@ -1,5 +1,6 @@
 #pragma once
 #include "NvnRoster.h"
+#include "NvnClock.h"
 #include "NvnTactics.h"
 #include "CoreMinimal.h"
 #include "NvnDraftData.h"
@@ -7,6 +8,7 @@
 #include "NvnDraftModel.h"
 
 #include "UObject/WeakObjectPtr.h"
+#include "UObject/StrongObjectPtr.h"
 class AActor;
 class APlayerController;
 class SNvnDraftPage;
@@ -14,6 +16,7 @@ class SArenaHUD;
 class ACameraActor;
 class UNvNPlayback;
 class UNiagaraComponent;
+class UNiagaraSystem;
 class SEditableTextBox;
 class SOverlay;
 using FLineup = TArray<TArray<FNvnCard>>;
@@ -22,6 +25,8 @@ struct FBodyView {
     AActor *Actor = nullptr;
     UNvNPlayback *Player = nullptr;
     int Motion = 0, Action = 0;
+    TWeakObjectPtr<UNiagaraComponent> SpeedTrail;
+    double TrailBirth = 0;
 };
 struct FImpact {
     TWeakObjectPtr<UNiagaraComponent> FX;
@@ -41,6 +46,8 @@ struct FNumber {
     bool Heal;
 };
 struct FArena : INvnDraftStore, INvnPreviewRenderer {
+    TSharedPtr<struct FExpedition> Expedition;
+    TSharedPtr<struct FArenaBenchmark> Benchmark;
     UWorld *World = nullptr;
     APlayerController *PC = nullptr;
     ACameraActor *Camera = nullptr;
@@ -54,9 +61,15 @@ struct FArena : INvnDraftStore, INvnPreviewRenderer {
     TSharedPtr<SOverlay> Overlay;
     TSharedPtr<FJsonObject> Wardrobe[2];
     TMap<int, FName> Clips;
+    TMap<FString, TStrongObjectPtr<UNiagaraSystem>> SpellSystems;
+    TSharedPtr<struct FStreamableHandle> MatchAssets;
+    TArray<TWeakObjectPtr<UNiagaraSystem>> PendingCompile;
+    bool WaitingForEffects = false;
+    void WarmNextEffect();
     TArray<FBodyView> Bodies;
     TArray<FImpact> Impacts;
     TArray<FFlight> Flights;
+    TArray<FFlight> NextFlights;
     TArray<FNumber> Numbers;
     TArray<nvn::Vec> Previous;
     TMap<int, nvn::Ids> Groups;
@@ -67,7 +80,8 @@ struct FArena : INvnDraftStore, INvnPreviewRenderer {
     int64 NextMatch = 1, LastEvent = 0;
     bool Playing = false, Checking = false, ShowLog = false, Typing = false, Focus = false, Finished = false,
          NoFX = false;
-    double Carry = 0, MessageTime = 0, Outro = 0;
+    nvn::StepClock Clock;
+    double MessageTime = 0, Outro = 0;
     float Width = 1960.f;
     FVector2D Pan = FVector2D::ZeroVector;
     FString Journal;
@@ -85,8 +99,11 @@ struct FArena : INvnDraftStore, INvnPreviewRenderer {
     void UpdateCamera();
     void Sync(double Elapsed, float Alpha);
     void Process(const nvn::Event &E);
+    void PrepareSpellSystems();
+    void PreloadMatchEffects();
     UNiagaraComponent *Particle(const FString &Path, FVector At);
     void SyncFlights();
+    void SyncSpeedTrail(FBodyView &Body, const nvn::Fighter &Unit);
     void Effect(const FString &Path, nvn::Vec P, float Height, float Life, int Follow = -1);
     FBodyView Spawn(const FNvnCard &Card);
     void Preview();

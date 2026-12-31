@@ -1,5 +1,7 @@
 #include "ArenaMode.h"
 #include "Arena.h"
+#include "ArenaBenchmark.h"
+#include "Expedition.h"
 #include "Modules/ModuleManager.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -120,10 +122,14 @@ void FArena::Init(UWorld *InWorld) {
     World = InWorld;
     PC = World->GetFirstPlayerController();
     Checking = FParse::Param(FCommandLine::Get(), TEXT("I1Check"));
+    if (FParse::Param(FCommandLine::Get(), TEXT("NvnExpedition")))
+        Expedition = MakeShared<FExpedition>(*this);
+    if (FParse::Param(FCommandLine::Get(), TEXT("NvnPerf")))
+        Benchmark = MakeShared<FArenaBenchmark>();
     NoFX = FParse::Param(FCommandLine::Get(), TEXT("I1NoFX"));
     Data = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("GameData"));
     File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() /
-                                             (Checking ? TEXT("Tests/I1.roster") : TEXT("Teams/NvN.roster")));
+                                             (Checking || Benchmark || Expedition ? TEXT("Tests/I1.roster") : TEXT("Teams/NvN.roster")));
 
     if (!Rules.Load(Data / TEXT("nvn_rules.json"), Error) ||
         !Mock.Load(Data / TEXT("nvn_mock.json"), Error)) {
@@ -156,9 +162,11 @@ void FArena::Init(UWorld *InWorld) {
     for (int Id : {8, 22})
         Clips.Add(Id, TEXT("Channel_Wndup"));
     Clips.Add(43, TEXT("Spell1"));
+    if (!NoFX && !Expedition)
+        PrepareSpellSystems();
     // The Match export includes six still figures. Remove only their components from this game world.
     int Hidden = 0;
-    for (TActorIterator<AStaticMeshActor> It(World); It; ++It) {
+    for (TActorIterator<AStaticMeshActor> It(World); !Expedition && It; ++It) {
         UStaticMesh *Mesh = It->GetStaticMeshComponent()->GetStaticMesh();
         if (!Mesh)
             continue;
@@ -181,16 +189,22 @@ void FArena::Init(UWorld *InWorld) {
         EMouseLockMode::DoNotLock));
     Gear = MakeUnique<FNvnMockGearCatalog>(Mock);
     Model = MakeUnique<FNvnDraftModel>(Rules, Mock, *this, *Gear);
-    if (!Checking)
+    if (!Checking && !Benchmark && !Expedition)
         Load(Model->Teams);
     Page = SNew(SNvnDraftPage).Rules(&Rules).Mock(&Mock).Model(Model.Get()).Gear(Gear.Get()).Preview(this);
+    if (Expedition) {
+        Expedition->Init();
+        return;
+    }
     InstallHUD(*this);
     if (FParse::Param(FCommandLine::Get(), TEXT("I1Quick")))
         Enter();
 }
 void FArena::Shutdown() {
+    if (Expedition)
+        Expedition->Shutdown();
     if (GEngine && GEngine->GameViewport) {
-        if (Page)
+        if (Page && !Expedition)
             GEngine->GameViewport->RemoveViewportWidgetContent(Page.ToSharedRef());
         if (Overlay)
             GEngine->GameViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
@@ -210,12 +224,15 @@ void FArena::Enter() {
     Pan = {0, 0};
     Width = State().size >= 5 ? 2200 : State().size == 1 ? 1610 : 1900;
     ShowArena(*this, true);
+    if (!NoFX)
+        PreloadMatchEffects();
     ResetRound();
 }
 void FArena::ResetRound() {
     ClearViews();
     Round = State().round;
-    Carry = Outro = 0;
+    Clock.reset();
+    Outro = 0;
     Aim = Book = Inspect = -1;
     Selected = {0};
     ShowLog = false;
@@ -233,6 +250,9 @@ void FArena::ResetRound() {
     UpdateCamera();
 }
 void FArena::Return() {
+    MatchAssets.Reset();
+    WaitingForEffects = false;
+    PendingCompile.Reset();
     ToggleChat(false);
     Playing = false;
     Model->bEntered = false;
@@ -340,6 +360,14 @@ void FArena::Skill(int K) {
 void FArena::Tick(float Dt) {
     if (Finished)
         return;
+    if (Expedition) {
+        Expedition->Tick(Dt);
+        return;
+    }
+    if (Benchmark && !Benchmark->Begin(*this))
+        return;
+    if (WaitingForEffects || !PendingCompile.IsEmpty())
+        WarmNextEffect();
     ++Frames;
     if (!Focus && Frames >= 3) {
         FocusArena(*this);
@@ -356,12 +384,14 @@ void FArena::Tick(float Dt) {
             ResetRound();
         const auto Before = State().elapsed;
         if (!State().paused && (State().winner < 0 || Sim.autoNext)) {
-            Carry += Checking ? (Phase == 6 ? 15 : 1) * nvn::Dt : FMath::Min(.25, double(Dt));
-            while (Carry + 1.e-10 >= nvn::Dt) {
-                Carry -= nvn::Dt;
+            Clock.add(Checking ? (Phase == 6 ? 15 : 1) * nvn::Dt : double(Dt));
+            while ((!Benchmark || State().step < FArenaBenchmark::Steps) && Clock.consume()) {
                 for (const auto &F : State().units)
                     Previous[F.id] = F.pos;
+                const double Start = Benchmark ? FPlatformTime::Seconds() : 0;
                 Sim.tick();
+                if (Benchmark)
+                    Benchmark->Step(Start);
                 for (const auto &E : Sim.drain())
                     Process(E);
                 if (Round != State().round) {
@@ -369,7 +399,7 @@ void FArena::Tick(float Dt) {
                     break;
                 }
                 if (State().winner != -1 && !Sim.autoNext) {
-                    Carry = 0;
+                    Clock.reset();
                     break;
                 }
             }
@@ -383,9 +413,11 @@ void FArena::Tick(float Dt) {
             Delta = FMath::Min(2.5 - Outro, double(Dt));
             Outro += Delta;
         }
-        Sync(Delta, State().winner != -1 ? 1.f : float(Carry / nvn::Dt));
+        Sync(Delta, State().winner != -1 ? 1.f : Clock.alpha());
     }
     UpdateCamera();
+    if (Benchmark)
+        Benchmark->End(*this);
     if (Checking)
         Test();
 }
